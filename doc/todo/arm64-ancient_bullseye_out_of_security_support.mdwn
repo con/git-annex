@@ -15,3 +15,5 @@ worth doing a build just for old android phones any longer. --[[Joey]]
 
 > > Temporarily dealt with that by manually removing the affected cert from
 > > the arm64ancient build chroot. --[[Joey]]
+
+> removed [[done]] --[[Joey]]
