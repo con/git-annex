@@ -15,14 +15,44 @@ many.
 
 A plan to fix this:
 
-* A single quantity semaphore for --jobs that gates new job state creation.
-* One prototype Annex state per active repository, to use with dupState to
-  get a new job state.
-* A counter for the total number of idle Annex states. The maximum
-  could be another tunable parameter, 1000 or so.
-* For each repository, have a list of idle Annex states. Once an Annex
-  state has been used to service a request, add it to its repository's
-  list. At the same time, if there are too many idle Annex states,
-  remove one from the list of the oldest repository in the LRU cache.
+* Demand load repository states, with an LRU cache.
+
+* Add --activerepositories=N which is the total number of repository
+  states that can be in memory at one time.
+
+* For fairness, when a request comes in for a repository, and it's
+  not in the LRU cache, and the cache is full, the oldest repository
+  state in the LRU needs to be removed and freed.
+
+  So, there is a fast path and a slow path in getting the repository state
+  for a request. The fast path looks it up in the LRU cache, and can be
+  parallized. The slow path is serialized across all requests. 
+  It removes the oldest one from the LRU cache, and cleanly shuts it down
+  (including waiting for any running worker threads and quienscing all
+  its WorkerPool). Then the new repository state is loaded, and is
+  added to the LRU cache.
+
+* openLocks can need to persist for a while (up to 10 minutes).
+  To avoid that keeping a repo state from being freed, that
+  needs to be moved out of PerRepoServerState.
+
+* Have allocateAnnexWorker use a quantity semaphore shared across all
+  repositories, to limit the total number of active worker threads
+  to --jobs.
+
+* Keep the WorkerPool as-is, but change it to be sized via 
+  --workers=N. Each active repository in the LRU cache will have its own
+  WorkerPool. So the memory used by p2phttp will be 
+  --activerepositories times --workers.
+
+  This is not necessarily optimal, but it's expedient, since
+  the WorkerPool management is complicated. It might be possible
+  to have a counter for the total number of IdleWorkers in the WorkerPools
+  across all repositories, and when there are too many, remove one from the
+  WorkerPool of the oldest repository in the LRU cache. That would allow
+  a busy repository to have a larger WorkerPool, and less busy,
+  but still recently used repository to have a smaller WorkerPool. So
+  memory use would be more optimal, and the --workers switch would not
+  be needed (--jobs would be enough).
 
 [[!tag projects/INM7]]
