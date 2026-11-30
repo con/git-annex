@@ -74,17 +74,17 @@ getPerRepoServerState mstv su =
 				putTMVar mstv mst
 				return Nothing
 
-	addst repopath = serializeupdates $ \stalemst ->
+	addst repopath = serializeupdates $ \stalemst -> do
+		trimlru >>= \case
+			Nothing -> noop
+			Just (oldrepopath, oldst) -> do
+				perRepoServerStateShutdown oldst
+				debug "P2P.Http" $ concat
+					[ "Deactivated repository "
+					, fromOsPath oldrepopath
+					]
 		(startPerRepoServerState stalemst) repopath >>= \case
 			Just newst -> do
-				trimlru >>= \case
-					Nothing -> noop
-					Just (oldrepopath, oldst) -> do
-						perRepoServerStateShutdown oldst
-						debug "P2P.Http" $ concat
-							[ "Deactivated repository "
-							, fromOsPath oldrepopath
-							]
 				atomically $ do
 					mst <- takeTMVar mstv
 					let !lru' = addLRU (activeRepos mst) repopath newst
