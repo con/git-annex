@@ -248,6 +248,16 @@ quiesceAnnexWorker workerlimit (workerid, workerstrd) = do
 			++ " failed: " ++ show ex
 		Right () -> return ()
 
+quiesceAllIdleAnnexWorkers :: AnnexWorkerPool -> IO ()
+quiesceAllIdleAnnexWorkers workerpool = do
+	p <- atomically $ do
+		p <- takeTMVar workerpool
+		putTMVar workerpool p
+		return p
+	forM_ (spareVals p) $ \(workerstrd, _) ->
+		tryNonAsync $ Annex.eval workerstrd $
+			quiesce True 
+
 -- When there is a WorkerLimit, handleRequestAnnex may warm up
 -- an Annex state, starting helper processes, opening file handles etc.
 -- Quiesce it here to avoid one such Annex state per served repository

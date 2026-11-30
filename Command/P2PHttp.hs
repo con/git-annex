@@ -18,14 +18,14 @@ import P2P.Http.Url
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P
 import Utility.Env
+import Utility.Debug
 import Annex.UUID
-import qualified Git
 import qualified Git.Construct
 import qualified Annex
 import Types.Concurrency
-import Types.Messages
 import qualified Utility.RawFilePath as R
 import Utility.FileMode
+import Git
 
 import Servant
 import qualified Network.Wai.Handler.Warp as Warp
@@ -138,12 +138,12 @@ startAnnex :: Options -> Annex ()
 startAnnex o
 	| null (directoryOption o) = ifM ((/=) NoUUID <$> getUUID)
 		( do
-			lockedfilesqsem <- liftIO $ 
-				mkLockedFilesQSem (lockedFilesOption o)
-			proxypool <- liftIO mkProxyConnectionPool
-			authenv <- liftIO getAuthEnv
-			maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
-			st <- mkServerState o authenv lockedfilesqsem proxypool NoWorkerLimit maker
+			debugenabled <- Annex.getRead Annex.debugenabled
+			debugselector <- Annex.getRead Annex.debugselector
+			opts <- liftIO $ mkPerRepoServerStateOpts NoWorkerLimit debugenabled debugselector o
+			repo <- Annex.gitRepo
+			st <- liftIO $ mkP2PHttpServerState opts
+				[(repoPath repo, repo)]
 			liftIO $ runServer o st
 		-- Run in a git repository that is not a git-annex repository.
 		, liftIO $ startIO o 
@@ -155,46 +155,13 @@ startIO o
 	| null (directoryOption o) = 
 		giveup "Use the --directory option to specify which git-annex repositories to serve."
 	| otherwise = do
-		authenv <- getAuthEnv
-		st <- mkst authenv mempty
+		st <- do
+			workerlimit <- mkAnnexWorkerLimit
+			let debugenabled = True -- XXX set to false
+			opts <- mkPerRepoServerStateOpts workerlimit debugenabled NoDebugSelector o
+			repos <- findRepos o
+			mkP2PHttpServerState opts repos		
 		runServer o st
-  where
-	mkst authenv oldst = do
-		lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
-		proxypool <- mkProxyConnectionPool
-		repos <- findRepos o
-		workerlimit <- mkAnnexWorkerLimit
-		sts <- forM repos $ \r -> do
-			strd <- Annex.new r
-			Annex.eval strd $ do
-				maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
-				let workerlimit' = setAnnexWorkerLimitName (Git.repoDescribe r) workerlimit
-				mkstannex authenv oldst lockedfilesqsem
-					proxypool workerlimit' maker
-		return (mconcat sts)
-			{ updateRepos = updaterepos authenv
-			}
-	
-	mkstannex authenv oldst lockedfilesqsem proxypool workerlimit maker = do
-		Annex.setOutput QuietOutput
-		u <- getUUID
-		if u == NoUUID
-			then return mempty
-			else case M.lookup u (servedRepos oldst) of
-				Nothing -> mkServerState o authenv lockedfilesqsem proxypool workerlimit maker
-				Just old -> return $ P2PHttpServerState
-					{ servedRepos = M.singleton u old
-					, serverShutdownCleanup = mempty
-					, updateRepos = mempty
-					}
-	
-	updaterepos authenv oldst = do
-		newst <- mkst authenv oldst
-		return $ newst
-			{ serverShutdownCleanup = 
-				serverShutdownCleanup newst 
-					<> serverShutdownCleanup oldst
-			}
 
 -- Disable Warp's slowloris attack prevention. Since the web server
 -- only allows serving -J jobs at a time, and blocks when an additional 
@@ -211,12 +178,13 @@ disableSlowlorisPrevention :: Warp.Settings -> Warp.Settings
 disableSlowlorisPrevention = Warp.setTimeout maxBound
 
 runServer :: Options -> P2PHttpServerState -> IO ()
-runServer o mst = go `finally` serverShutdownCleanup mst
+runServer o mst = do
+	mstv <- newTMVarIO mst
+	go mstv `finally` serverShutdownCleanup mstv
   where
-	go = do
+	go mstv = do
 		let settings = Warp.setPort port $ Warp.setHost host $
 			disableSlowlorisPrevention $ Warp.defaultSettings
-		mstv <- newTMVarIO mst
 		let app = p2pHttpApp mstv
 		case (certFileOption o, privateKeyFileOption o) of
 			(Nothing, Nothing) -> case socketOption o of
@@ -248,18 +216,6 @@ runServer o mst = go `finally` serverShutdownCleanup mst
 		Socket.bind sock $ Socket.SockAddrUnix socketpath
 		Socket.listen sock Socket.maxListenQueue
 		return sock
-
-mkServerState :: Options -> M.Map Auth P2P.ServerMode -> LockedFilesQSem -> TMVar ProxyConnectionPool -> AnnexWorkerLimit -> AnnexWorkerMaker -> Annex P2PHttpServerState
-mkServerState o authenv lockedfilesqsem proxypool workerlimit maker = 
-	withAnnexWorkerPool (jobsOption o) (cpusOption o) workerlimit maker $
-		mkP2PHttpServerState
-			(mkGetServerMode authenv o)
-			return
-			(fromMaybe 1 $ proxyConnectionsOption o)
-			(fromMaybe 1 $ clusterJobsOption o)
-			lockedfilesqsem
-			proxypool
-			workerlimit
 
 mkGetServerMode :: M.Map Auth P2P.ServerMode -> Options -> GetServerMode
 mkGetServerMode _ o _ Nothing
@@ -328,14 +284,14 @@ getAuthEnv = do
 			Nothing -> (auth, P2P.ServeReadWrite)
 			Just perms -> (auth, perms)
 
-findRepos :: Options -> IO [Git.Repo]
+findRepos :: Options -> IO [(OsPath, Git.Repo)]
 findRepos o = do
 	files <- concat
 		<$> mapM (dirContents . toOsPath) (directoryOption o)
 	concat <$> mapM go files
   where
 	go f = Git.Construct.checkForRepo f >>= \case
-		Just loc -> return [Git.Construct.newFrom loc]
+		Just loc -> return [(f, Git.Construct.newFrom loc)]
 		Nothing -> 
 			-- Avoid following symlinks, both to avoid
 			-- cycles and in case there is an unexpected
@@ -349,3 +305,23 @@ findRepos o = do
 					(concat <$> (mapM go =<< dirContents f))
 					(const (return []))
 				)
+
+mkPerRepoServerStateOpts :: AnnexWorkerLimit -> Bool -> DebugSelector -> Options -> IO PerRepoServerStateOpts
+mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
+	authenv <- getAuthEnv
+	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
+	proxypool <- mkProxyConnectionPool
+	return $ PerRepoServerStateOpts
+		{ jobsOpt = jobsOption o
+		, cpusOpt = cpusOption o
+		, debugenabledOpt = debugenabled
+		, debugselectorOpt = debugselector
+		, getservermodeOpt = mkGetServerMode authenv o
+		, proxyconnectionpoolsizeOpt = 
+			fromMaybe 1 $ proxyConnectionsOption o
+		, clusterconcurrencyOpt =
+			fromMaybe 1 $ clusterJobsOption o
+		, lockedfilesqsemOpt = lockedfilesqsem
+		, proxypoolOpt = proxypool
+		, workerlimitOpt = workerlimit
+		}

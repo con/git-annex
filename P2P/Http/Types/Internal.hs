@@ -23,31 +23,15 @@ import Control.Concurrent.STM
 import Data.Unique
 
 data P2PHttpServerState = P2PHttpServerState
-	{ servedRepos :: M.Map UUID PerRepoServerState
-	, serverShutdownCleanup :: IO ()
+	{ servedRepos :: M.Map UUID OsPath
+	, activeRepos :: LRU OsPath PerRepoServerState
+	, maxActiveRepos :: Int
 	, updateRepos :: UpdateRepos
+	, updateSem :: TMVar ()
+	, startPerRepoServerState :: OsPath -> IO (Maybe PerRepoServerState)
 	}
 
 type UpdateRepos = P2PHttpServerState -> IO P2PHttpServerState
-
-instance Monoid P2PHttpServerState where
-	mempty = P2PHttpServerState
-		{ servedRepos = mempty
-		, serverShutdownCleanup = noop
-		, updateRepos = const mempty
-		}
-
-instance Semigroup P2PHttpServerState where
-	a <> b = P2PHttpServerState
-		{ servedRepos = servedRepos a <> servedRepos b
-		, serverShutdownCleanup = do
-			serverShutdownCleanup a
-			serverShutdownCleanup b
-		, updateRepos = \st -> do
-			a' <- updateRepos a st
-			b' <- updateRepos b st
-			return (a' <> b')
-		}
 
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
@@ -58,6 +42,7 @@ data PerRepoServerState = PerRepoServerState
 	, openLocks :: TMVar (M.Map LockID Locker)
 	, lockedFilesQSem :: LockedFilesQSem
 	, branchChangesInProgress :: TMVar Bool
+	, perRepoServerStateShutdown :: IO ()
 	}
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
@@ -78,17 +63,6 @@ data ServerMode
 		, authenticationAllowed :: Bool
 		}
 	| CannotServeRequests
-
-mkPerRepoServerState :: AcquireP2PConnection -> AnnexWorkerPool -> TMVar Annex.AnnexState -> Annex.AnnexRead -> GetServerMode -> LockedFilesQSem -> IO PerRepoServerState
-mkPerRepoServerState acquireconn annexworkerpool annexstate annexread getservermode lockedfilesqsem = PerRepoServerState
-	<$> pure acquireconn
-	<*> pure annexworkerpool
-	<*> pure annexstate
-	<*> pure annexread
-	<*> pure getservermode
-	<*> newTMVarIO mempty
-	<*> pure lockedfilesqsem
-	<*> newEmptyTMVarIO
 
 data ActionClass = ReadAction | WriteAction | RemoveAction | LockAction
 	deriving (Eq)

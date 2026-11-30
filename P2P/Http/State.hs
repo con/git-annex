@@ -24,9 +24,16 @@ import P2P.IO
 import Annex.UUID
 import Annex.BranchState
 import Annex.Concurrent
+import Annex.Action
+import Utility.LRU
 import Utility.ThreadScheduler
+import Utility.Debug
 import Logs.Proxy
+import Types.Concurrency
+import Types.Messages
 import qualified Annex.Branch
+import qualified Git
+import qualified Git.Construct
 
 import Servant
 import qualified Data.Map.Strict as M
@@ -36,20 +43,87 @@ import Control.Concurrent.STM
 import Data.Unique
 
 getPerRepoServerState :: TMVar P2PHttpServerState -> B64UUID ServerSide -> IO (Maybe PerRepoServerState)
-getPerRepoServerState mstv su = do
-	mst <- atomically $ readTMVar mstv
-	case lookupst mst of
-		Just st -> return (Just st)
+getPerRepoServerState mstv su =
+	findst >>= \case
+		Just (Right st) -> return (Just st)
+		Just (Left repopath) -> addst repopath
 		Nothing -> do
-			mst' <- atomically $ takeTMVar mstv
-			mst'' <- updateRepos mst' mst'
-			debug "P2P.Http" $
-				"Rescanned for repositories, now serving UUIDs: "
-					++ show (M.keys (servedRepos mst''))
-			atomically $ putTMVar mstv mst''
-			return $ lookupst mst''
+			{- XXX Rescan for new repositories
+				mst' <- atomically $ takeTMVar mstv
+				mst'' <- updateRepos mst' mst'
+				debug "P2P.Http" "Rescanned for repositories."
+				atomically $ lookuplru mst''
+			-}
+			return Nothing
   where
-	lookupst mst = M.lookup (fromB64UUID su) (servedRepos mst)
+	u = fromB64UUID su
+	
+	findst = atomically $ do
+		mst <- takeTMVar mstv
+		case M.lookup u (servedRepos mst) of
+			Just repopath -> case takeLRU (activeRepos mst) repopath of
+				(lru, Just st) -> do
+					let !lru' = addLRU lru repopath st
+					putTMVar mstv $
+						mst { activeRepos = lru' }
+					return (Just (Right st))
+				(lru, Nothing) -> do
+					putTMVar mstv $ mst { activeRepos = lru }
+					return (Just (Left repopath))
+			Nothing -> do
+				putTMVar mstv mst
+				return Nothing
+
+	addst repopath = serializeupdates $ \stalemst ->
+		(startPerRepoServerState stalemst) repopath >>= \case
+			Just newst -> do
+				trimlru >>= \case
+					Nothing -> noop
+					Just (oldrepopath, oldst) -> do
+						perRepoServerStateShutdown oldst
+						debug "P2P.Http" $ concat
+							[ "Deactivated repository "
+							, fromOsPath oldrepopath
+							]
+				atomically $ do
+					mst <- takeTMVar mstv
+					let !lru' = addLRU (activeRepos mst) repopath newst
+					putTMVar mstv $ mst { activeRepos = lru' }
+				debug "P2P.Http" $ concat
+					[ "Activated repository "
+					, fromOsPath repopath
+					]
+				return (Just newst)
+			Nothing -> return Nothing
+	
+	trimlru = atomically $ do
+		mst <- takeTMVar mstv
+		let (lru, oldest) = if maxActiveRepos mst >= sizeLRU (activeRepos mst)
+			then popLRU (activeRepos mst)
+			else (activeRepos mst, Nothing)
+		putTMVar mstv $ mst { activeRepos = lru }
+		return oldest
+
+	serializeupdates = bracket startupdate endupdate
+
+	startupdate = atomically $ do
+		mst <- takeTMVar mstv
+		putTMVar mstv mst
+		takeTMVar (updateSem mst)
+		return mst
+
+	endupdate mst = atomically $
+		putTMVar (updateSem mst) ()
+
+serverShutdownCleanup :: TMVar P2PHttpServerState -> IO ()
+serverShutdownCleanup mstv = do
+	atomically $ do
+		mst <- takeTMVar mstv
+		putTMVar mstv mst
+		takeTMVar $ updateSem mst
+	mst <- atomically $ takeTMVar mstv
+	forM_ (listLRU $ activeRepos mst) $ \(_, st) ->
+		perRepoServerStateShutdown st
 
 proxyClientNetProto :: P2PConnectionPair -> P2P.Proto a -> IO (Either P2P.ProtoFailure a)
 proxyClientNetProto conn = runNetProto
@@ -71,18 +145,83 @@ releaseLockedFilesQSem st = atomically $ do
 	n <- takeTMVar (lockedFilesQSem st)
 	putTMVar (lockedFilesQSem st) (succ n)
 
-mkP2PHttpServerState
-	:: GetServerMode
-	-> UpdateRepos
-	-> ProxyConnectionPoolSize
-	-> ClusterConcurrency
-	-> LockedFilesQSem
-	-> TMVar ProxyConnectionPool
-	-> AnnexWorkerLimit	
+data PerRepoServerStateOpts = PerRepoServerStateOpts
+	{ jobsOpt :: Maybe Concurrency
+	, cpusOpt :: Maybe Cpus
+	, debugenabledOpt :: Bool
+	, debugselectorOpt :: DebugSelector
+	, getservermodeOpt :: GetServerMode
+	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
+	, clusterconcurrencyOpt :: ClusterConcurrency
+	, lockedfilesqsemOpt :: LockedFilesQSem
+	, proxypoolOpt :: TMVar ProxyConnectionPool
+	, workerlimitOpt :: AnnexWorkerLimit
+	}
+
+mkP2PHttpServerState :: PerRepoServerStateOpts -> [(OsPath, Git.Repo)] -> IO P2PHttpServerState
+mkP2PHttpServerState opts repos = do
+	ls <- forM repos $ \(repopath, r) -> do
+		strd <- Annex.new r
+		Annex.eval strd $ do
+			u <- getUUID
+			proxies <- M.lookup u <$> getProxies
+			let servinguuids = u : map proxyRemoteUUID (maybe [] S.toList proxies)
+			quiesce True
+			return $ zip servinguuids (repeat repopath)
+	updatesem <- newTMVarIO ()
+	return $ P2PHttpServerState
+		{ servedRepos = M.fromList (concat ls)
+		, activeRepos = emptyLRU
+		, maxActiveRepos = 1 -- XXX add an option for this
+		, updateRepos = error "TODO" -- XXX
+		, updateSem = updatesem
+		, startPerRepoServerState = mkPerRepoServerState opts
+		}
+
+mkPerRepoServerState
+	:: PerRepoServerStateOpts
+	-> OsPath
+	-> IO (Maybe PerRepoServerState)
+mkPerRepoServerState opts repopath =
+	Git.Construct.checkForRepo repopath
+		>>= maybe (return Nothing) go
+  where
+	go loc = do
+		let r = Git.Construct.newFrom loc
+		(st, rd) <- Annex.new r
+		let rd' = rd 
+			{ Annex.debugenabled = debugenabledOpt opts
+			, Annex.debugselector = debugselectorOpt opts
+			}
+		Annex.eval (st, rd') $ mkPerRepoServerState' opts
+
+mkPerRepoServerState'
+	:: PerRepoServerStateOpts
+	-> Annex (Maybe PerRepoServerState)
+mkPerRepoServerState' opts = do
+	r <- Annex.gitRepo
+	let workerlimit = setAnnexWorkerLimitName (Git.repoDescribe r)
+		(workerlimitOpt opts)
+	let opts' = opts { workerlimitOpt = workerlimit }
+	maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
+	Annex.setOutput QuietOutput
+	u <- getUUID
+	if u == NoUUID
+		then return Nothing
+		else Just
+			<$> withAnnexWorkerPool
+				(jobsOpt opts')
+				(cpusOpt opts')
+				workerlimit
+				maker
+				(mkPerRepoServerState'' opts')
+
+mkPerRepoServerState''
+	:: PerRepoServerStateOpts
 	-> AnnexWorkerPool
 	-> ProxyRunnerMap
-	-> Annex P2PHttpServerState
-mkP2PHttpServerState getservermode updaterepos proxyconnectionpoolsize clusterconcurrency lockedfilesqsem proxypool workerlimit workerpool proxyrunnermap = do
+	-> Annex PerRepoServerState
+mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
 	myuuid <- getUUID
 	myproxies <- M.lookup myuuid <$> getProxies
@@ -91,22 +230,30 @@ mkP2PHttpServerState getservermode updaterepos proxyconnectionpoolsize clusterco
 	endv <- liftIO newEmptyTMVarIO
 	asyncservicer <- liftIO $ async $
 		servicer myuuid myproxies reqv relv endv
-	let servinguuids = myuuid : map proxyRemoteUUID (maybe [] S.toList myproxies)
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
-	st <- liftIO $ mkPerRepoServerState 
-		(acquireconn reqv annexstate annexread)
-		workerpool annexstate annexread getservermode lockedfilesqsem
+	openlocks <- liftIO $ newTMVarIO mempty
+	branchchanges <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
-		branchCommitter st endv workerlimit workerpool
+		branchCommitter branchchanges annexstate annexread endv (workerlimitOpt opts) workerpool
 	let endit = do
-		liftIO $ atomically $ putTMVar endv ()
-		liftIO $ wait asyncservicer
-		liftIO $ wait asynccommitter
-	return $ P2PHttpServerState
-		{ servedRepos = M.fromList $ zip servinguuids (repeat st)
-		, serverShutdownCleanup = endit
-		, updateRepos = updaterepos
+		atomically $ putTMVar endv ()
+		wait asyncservicer
+		wait asynccommitter
+		quiesceAllIdleAnnexWorkers workerpool
+		ast <- atomically $ readTMVar annexstate
+		Annex.eval (ast, annexread) $
+			quiesceRequestAnnex (workerlimitOpt opts)
+	return $ PerRepoServerState 
+		{ acquireP2PConnection = acquireconn reqv annexstate annexread
+		, annexWorkerPool = workerpool
+		, annexState = annexstate
+		, annexRead = annexread
+		, getServerMode = getservermodeOpt opts
+		, openLocks = openlocks
+		, lockedFilesQSem = lockedfilesqsemOpt opts
+		, branchChangesInProgress = branchchanges
+		, perRepoServerStateShutdown = endit
 		}
   where
 	acquireconn reqv annexstate annexread runnertype connparams = do
@@ -140,13 +287,13 @@ mkP2PHttpServerState getservermode updaterepos proxyconnectionpoolsize clusterco
 		| otherwise = do
 			proxykey <- mkProxyConnectionKey connparams
 				. Just <$> newUnique
-			atomically (getProxyConnectionPool proxypool proxykey) >>= \case
+			atomically (getProxyConnectionPool (proxypoolOpt opts) proxykey) >>= \case
 				Just (proxykey', conn) -> do
 					proxyrunner <- getProxyRunner proxyrunnermap proxykey'
-					proxyConnection proxyconnectionpoolsize relv connparams proxyrunner proxypool proxyrunnermap conn ready
-				Nothing -> openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize clusterconcurrency proxykey relv connparams ready
+					proxyConnection (proxyconnectionpoolsizeOpt opts) relv connparams proxyrunner (proxypoolOpt opts) proxyrunnermap conn ready
+				Nothing -> openProxyConnection myproxies proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey relv connparams ready
 	  where
-		runner = annexActionRunner runnertype workerlimit workerpool annexstate annexread
+		runner = annexActionRunner runnertype (workerlimitOpt opts) workerpool annexstate annexread
 
 mkServerRunState :: ConnectionParams -> IO RunState
 mkServerRunState connparams = do
@@ -174,41 +321,56 @@ changesBranch mstv su a = liftIO (getPerRepoServerState mstv su) >>= \case
 	send st b = liftIO $ atomically $ 
 		putTMVar (branchChangesInProgress st) b
 
-branchCommitter :: PerRepoServerState -> TMVar () -> AnnexWorkerLimit -> AnnexWorkerPool -> IO ()
-branchCommitter st endv workerlimit workerpool = do
+branchCommitter
+	:: TMVar Bool
+	-> TMVar Annex.AnnexState
+	-> Annex.AnnexRead
+	-> TMVar ()
+	-> AnnexWorkerLimit
+	-> AnnexWorkerPool
+	-> IO ()
+branchCommitter branchchangesinprogress annexstate annexread endv workerlimit workerpool = do
 	idlev <- newEmptyTMVarIO
-	void $ async $ committer idlev
-	go idlev (0 :: Integer)
+	makingcommitv <- newTMVarIO ()
+	void $ async $ committer idlev makingcommitv
+	go idlev makingcommitv (0 :: Integer)
   where
-	waitchangeorend = (Right <$> takeTMVar (branchChangesInProgress st))
+	waitchangeorend = (Right <$> takeTMVar branchchangesinprogress)
 		`orElse` (Left <$> readTMVar endv)
-	go idlev n = atomically waitchangeorend >>= \case
+	go idlev makingcommitv n = atomically waitchangeorend >>= \case
 		Right True -> do
 			let !n' = succ n
 			-- Not idle.
 			void $ atomically $ tryTakeTMVar idlev
-			go idlev n'
+			go idlev makingcommitv n'
 		Right False -> do
 			let n' = pred n
 			when (n' == 0) $
 				-- Idle.
 				atomically $ writeTMVar idlev ()
-			go idlev n'
-		Left () -> return ()
+			go idlev makingcommitv n'
+		Left () -> do
+			-- Not idle.
+			void $ atomically $ tryTakeTMVar idlev
+			-- If the committer thread has already started
+			-- making a commit, wait for that to finish.
+			void $ atomically $ takeTMVar makingcommitv
 	waitidleorend idlev = 
 		(Right <$> readTMVar idlev)
 			`orElse` (Left <$> readTMVar endv)
-	committer idlev =
+	committer idlev makingcommitv =
 		-- Wait until a change has completed and it's idle.
 		atomically (waitidleorend idlev) >>= \case
 			Right () -> do
 				threadDelaySeconds (SecondsDelay 1)
-				-- Once it's been idle for a second,
-				-- commit the journalled changes.
-				atomically (tryTakeTMVar idlev) >>= \case
-					Just () -> runcommit
-					Nothing -> noop
-				committer idlev
+				stillidle <- atomically $ do
+					isidle <- isJust <$> tryTakeTMVar idlev
+					takeTMVar makingcommitv
+					return isidle
+				when stillidle $ do
+					runcommit
+					atomically $ putTMVar makingcommitv ()
+				committer idlev makingcommitv
 			Left () -> return ()
 
 	runcommit =
@@ -220,7 +382,7 @@ branchCommitter st endv workerlimit workerpool = do
 		-- it less efficient.
 		inAnnexWorkerNonBlocking workerlimit workerpool commit >>= \case
 			Just _ -> return ()
-			Nothing -> void $ handleRequestAnnex st $ do
+			Nothing -> void $ handleRequestAnnex' annexstate annexread $ do
 				commit
 				quiesceRequestAnnex workerlimit
 	
