@@ -297,13 +297,27 @@ jobs:
       - name: stack setup
         run: stack setup
 
+      # botan-bindings in ~/.stack links to Botan's shared library, whose
+      # name carries Botan's major.minor version (libbotan-3.13.dylib).
+      # Stack does not notice when that library changes under it, so a
+      # cache built against another Botan release (e.g. after Homebrew
+      # upgraded it) fails the build with "Library not loaded:
+      # .../libbotan-3.13.dylib".  Make that version part of the cache key,
+      # and of the restore-keys prefix, so such a cache is never restored.
+      - name: Determine Botan version for the Stack cache key
+        id: botan
+        run: |
+          version="$(pkg-config --modversion botan-3)"
+          echo "Building against Botan $version"
+          echo "abi=$(echo "$version" | cut -d. -f1,2)" >> "$GITHUB_OUTPUT"
+
       - name: Enable Stack cache
         uses: actions/cache@v6
         with:
           path: ~/.stack
-          key: cache-stack-{{ostype}}-${{ hashFiles('stack.yaml.lock') }}-${{ hashFiles('git-annex.cabal') }}
+          key: cache-stack-{{ostype}}-botan${{ steps.botan.outputs.abi }}-${{ hashFiles('stack.yaml.lock') }}-${{ hashFiles('git-annex.cabal') }}
           restore-keys: |
-            cache-stack-{{ostype}}-
+            cache-stack-{{ostype}}-botan${{ steps.botan.outputs.abi }}-
 
       - name: Build git-annex
         run: make osxapp
