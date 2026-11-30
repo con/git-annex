@@ -16,6 +16,7 @@ many.
 A plan to fix this:
 
 * Demand load repository states, with an LRU cache.
+  (done)
 
 * Add --activerepositories=N which is the total number of repository
   states that can be in memory at one time.
@@ -26,11 +27,29 @@ A plan to fix this:
 
   So, there is a fast path and a slow path in getting the repository state
   for a request. The fast path looks it up in the LRU cache, and can be
-  parallized. The slow path is serialized across all requests. 
+  parallized. The slow path is serialized across all requests using it.
   It removes the oldest one from the LRU cache, and cleanly shuts it down
   (including waiting for any running worker threads and quienscing all
   its WorkerPool). Then the new repository state is loaded, and is
-  added to the LRU cache.
+  added to the LRU cache. (done)
+
+* Need to block perRepoServerStateShutdown until all Annex actions run
+  in that repo have stopped. Currently Annex actions can be left
+  running, leading to resource leaks. 
+
+  Looks like it should suffice to make handleRequestAnnex and inAnnexWorker
+  keep count of the number of threads that they are running, and it can just
+  retry until that goes to 0. But, there is a wrinkle, consider:
+
+    handleRequestAnnex ... >> handleRequestAnnex ...
+
+  When the first finishes, that would let perRepoServerStateShutdown finish,
+  but then the second starts running. This could be prevented in many
+  places by a `withActiveRepositoryHandle` pattern, making
+  `handleRequestAnnex` and `inAnnexWorker` take the handle as a parameter
+  rather than doing the resource counting themselves.
+  `serveGet` is a case where that pattern cannot be used; it would need to
+  make the handle at the beginning, and release it inside its waitfinal.
 
 * openLocks can need to persist for a while (up to 10 minutes).
   To avoid that keeping a repo state from being freed, that
@@ -54,5 +73,9 @@ A plan to fix this:
   but still recently used repository to have a smaller WorkerPool. So
   memory use would be more optimal, and the --workers switch would not
   be needed (--jobs would be enough).
+
+----
+
+Work underway in `p2phttp_jobs_scaling` branch. --[[Joey]]
 
 [[!tag projects/INM7]]
