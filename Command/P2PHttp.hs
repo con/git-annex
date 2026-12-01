@@ -13,6 +13,7 @@ module Command.P2PHttp where
 
 import Command hiding (jobsOption, cpusOption)
 import P2P.Http.Server
+import P2P.Http.ServerLog
 import P2P.Http.Types.Internal
 import P2P.Http.Url
 import P2P.Http.Workers
@@ -23,14 +24,11 @@ import Annex.UUID
 import qualified Git.Construct
 import qualified Annex
 import Types.Concurrency
-import qualified Utility.FileIO as F
 import qualified Utility.RawFilePath as R
 import Utility.FileMode
 import Git
 
 import Servant
-import Network.Wai
-import Network.HTTP.Types
 import qualified Network.Wai.Handler.Warp as Warp
 import qualified Network.Wai.Handler.WarpTLS as Warp
 import Network.Socket (PortNumber)
@@ -38,9 +36,6 @@ import qualified Network.Socket as Socket
 import System.PosixCompat.Files (isSymbolicLink)
 import qualified Data.Map as M
 import Data.String
-import Data.Char
-import Data.Time.Clock
-import Data.Time.Format
 import Control.Concurrent.STM
 
 cmd :: Command
@@ -234,43 +229,6 @@ runServer o mst = do
 		Socket.bind sock $ Socket.SockAddrUnix socketpath
 		Socket.listen sock Socket.maxListenQueue
 		return sock
-		
-mkServerLogger
-	:: Maybe OsPath
-	-> IO (Request -> Status -> Maybe Integer -> IO ())
-mkServerLogger mlogfile = do
-	filelogger <- case mlogfile of
-		Just logfile -> do
-			h <- F.openFile logfile AppendMode
-			return $ \request status sz -> do
-				t <- getCurrentTime
-				hPutStrLn h $ commonLogFormat request status sz (Just t)
-				hFlush h
-		Nothing -> return $ \_ _ _ -> noop
-	debugselector <- getDebugSelector
-	return $ \request status sz -> do
-		filelogger request status sz
-		Utility.Debug.fastDebug debugselector "P2P.ServerLog" $ commonLogFormat request status sz Nothing
-
--- NCSA common log format plus user-agent at the end.
-commonLogFormat :: Request -> Status -> Maybe Integer -> Maybe UTCTime -> String
-commonLogFormat request status sz date = unwords
-	[ drophostport (show (remoteHost request))
-	, "-"
-	, "-"
-	, maybe "-" (formatTime defaultTimeLocale dateformat) date
-	, "\"" ++ decodeBS (requestMethod request)
-	, decodeBS (rawPathInfo request) ++ decodeBS (rawQueryString request)
-	, show (httpVersion request) ++ "\""
-	, show (statusCode status)
-	, maybe "-" show sz
-	, case requestHeaderUserAgent request of
-		Nothing -> ""
-		Just ua -> "\"" ++ decodeBS ua ++ "\""
-	]
-  where
-	drophostport = dropWhileEnd (\c -> c == ':' || isNumber c)
-	dateformat = "[%d/%b/%Y:%H:%M:%S %z]"
 
 mkGetServerMode :: M.Map Auth P2P.ServerMode -> Options -> GetServerMode
 mkGetServerMode _ o _ Nothing
