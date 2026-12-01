@@ -146,8 +146,7 @@ releaseLockedFilesQSem st = atomically $ do
 	putTMVar (lockedFilesQSem st) (succ n)
 
 data PerRepoServerStateOpts = PerRepoServerStateOpts
-	{ jobsOpt :: Maybe Concurrency
-	, cpusOpt :: Maybe Cpus
+	{ cpusOpt :: Maybe Cpus
 	, debugenabledOpt :: Bool
 	, debugselectorOpt :: DebugSelector
 	, getservermodeOpt :: GetServerMode

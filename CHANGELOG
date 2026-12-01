@@ -9,6 +9,7 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
   * p2phttp: Change --jobs to be the total number of concurrent jobs
     across all repositories being served, rather than the old behavior
     of being the number of jobs per repository.
+  * p2phttp: Default to --jobs=cpus.
   * p2phttp: New --activerepositories option allows serving a large
     number of repositories without using too much memory.
   * p2phttp: New --workerpool option for tuning the size of the

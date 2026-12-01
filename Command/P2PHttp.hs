@@ -23,6 +23,7 @@ import Utility.Debug
 import Annex.UUID
 import qualified Git.Construct
 import qualified Annex
+import Annex.Concurrent
 import Types.Concurrency
 import qualified Utility.RawFilePath as R
 import Utility.FileMode
@@ -153,10 +154,12 @@ optParser _ = Options
 startAnnex :: Options -> Annex ()
 startAnnex o
 	| null (directoryOption o) = ifM ((/=) NoUUID <$> getUUID)
-		( do
+		( startConcurrency serverStages $ do
+			jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
 			debugenabled <- Annex.getRead Annex.debugenabled
 			debugselector <- Annex.getRead Annex.debugselector
-			opts <- liftIO $ mkPerRepoServerStateOpts NoWorkerLimit debugenabled debugselector o
+			let workerlimit = NoWorkerLimit jobscounter
+			opts <- liftIO $ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o
 			repo <- Annex.gitRepo
 			st <- liftIO $ mkP2PHttpServerState opts
 				[(repoPath repo, repo)]
@@ -176,7 +179,8 @@ startIO o
 			let debugenabled = case debugselector of
 				NoDebugSelector -> False
 				DebugSelector _ -> True
-			workerlimit <- mkAnnexWorkerLimit
+			jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
+			workerlimit <- mkAnnexWorkerLimit jobscounter
 			opts <- mkPerRepoServerStateOpts workerlimit debugenabled debugselector o
 			repos <- findRepos o
 			mkP2PHttpServerState opts repos		
@@ -335,8 +339,7 @@ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	proxypool <- mkProxyConnectionPool
 	return $ PerRepoServerStateOpts
-		{ jobsOpt = jobsOption o
-		, cpusOpt = cpusOption o
+		{ cpusOpt = cpusOption o
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
 		, getservermodeOpt = mkGetServerMode authenv o

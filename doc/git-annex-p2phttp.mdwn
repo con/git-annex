@@ -58,17 +58,17 @@ convenient way to download the content of any key, by using the path
 
 * `--jobs=N` `-JN`
 
-  This or annex.jobs must be set to configure the number of jobs
+  This or annex.jobs should be set to configure the number of jobs
   that the webserver can handle at the same time.
+  (When using --directory, annex.jobs is ignored.)
 
   Each additional job lets the webserver serve one more concurrent request.
   When there are too many requests to serve all at once, the webserver will
   delay responding to some requests until others have completed.
 
-  A conservative starting place would be one worker per CPU core:
-  `--jobs=cpus`
+  The default is one worker per CPU core (--jobs=cpus).
 
-  However, it may improve performance to set this to higher values, since
+  It may improve performance to set this to higher values, since
   most jobs don't use the full power of a CPU core.
 
 * `--cpus=N`

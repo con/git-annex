@@ -26,8 +26,10 @@ import Utility.LRU
 
 import Control.Concurrent.Async
 import Control.Concurrent.STM
+import Control.Concurrent.QSem
 import Data.Unique
 import qualified Data.Map.Strict as M
+import GHC.Conc
 
 serverStages :: UsedStages
 serverStages = transferStages
@@ -73,7 +75,7 @@ withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit maker a = d
   where
 	stages = transferStages
 	go wpv nworkers = case workerlimit of
-		NoWorkerLimit -> use $ atomically $ readTMVar wpv
+		NoWorkerLimit {} -> use $ atomically $ readTMVar wpv
 		WorkerLimit {} -> do
 			liftIO $ setAnnexWorkerLimit workerlimit nworkers
 			use (allocateWorkerPoolM maker nworkers stages)
@@ -102,21 +104,23 @@ inAnnexWorker'
 	-> ((AnnexWorker, Unique), WorkerStage)
 	-> IO (Either SomeException a)
 inAnnexWorker' workerlimit poolv annexaction ((workerstrd, workerid), workerstage) = do
-	resv <- newEmptyTMVarIO
-	aid <- async $ do
-		(res, strd) <- Annex.run workerstrd annexaction
-		atomically $ putTMVar resv res
-		return (strd, workerid)
-	atomically $ do
-		pool <- takeTMVar poolv
-		let !pool' = addWorkerPool (ActiveWorker aid workerstage) pool
-		putTMVar poolv pool'
-	
-	(res, workerstrdid) <- waitCatch aid >>= \case
-		Right strdid -> do
-			r <- atomically $ takeTMVar resv
-			return (Right r, strdid)
-		Left err -> return (Left err, (workerstrd, workerid))
+	(aid, (res, workerstrdid)) <- runJob (getJobsCounter workerlimit) $ do
+		resv <- newEmptyTMVarIO
+		aid <- async $ do
+			(res, strd) <- Annex.run workerstrd annexaction
+			atomically $ putTMVar resv res
+			return (strd, workerid)
+		atomically $ do
+			pool <- takeTMVar poolv
+			let !pool' = addWorkerPool (ActiveWorker aid workerstage) pool
+			putTMVar poolv pool'
+		
+		res <- waitCatch aid >>= \case
+			Right strdid -> do
+				r <- atomically $ takeTMVar resv
+				return (Right r, strdid)
+			Left err -> return (Left err, (workerstrd, workerid))
+		return (aid, res)
 	
 	atomically $ do
 		deallocateAnnexWorker workerlimit workerstrd workerid
@@ -126,21 +130,42 @@ inAnnexWorker' workerlimit poolv annexaction ((workerstrd, workerid), workerstag
 
 	return res
 
+newtype JobsCounter = JobsCounter QSem
+
+mkJobsCounter :: Concurrency -> IO JobsCounter
+mkJobsCounter c = do
+	numjobs <- case c of
+		Concurrent n -> pure n
+		ConcurrentPerCpu -> getNumProcessors
+		-- NonConcurrent means the user has not specified,
+		-- default to one job per CPU.
+		NonConcurrent -> getNumProcessors
+	JobsCounter <$> newQSem (min 1 numjobs)
+
+runJob :: JobsCounter -> IO a -> IO a
+runJob (JobsCounter qsem) = bracket_ (waitQSem qsem) (signalQSem qsem)
+
 data AnnexWorkerLimit
-	= NoWorkerLimit
+	= NoWorkerLimit JobsCounter
 	| WorkerLimit 
 		{ workerLimit :: TMVar (Int, WarmWorkers)
 		, workerLimitName :: Maybe String
+		, jobsCounter :: JobsCounter
 		}
+
+getJobsCounter :: AnnexWorkerLimit -> JobsCounter
+getJobsCounter (NoWorkerLimit c) = c
+getJobsCounter (WorkerLimit { jobsCounter = c}) = c
 
 -- Workers that are not in use, but that have been warmed up: They have
 -- opened file handles, started helper processes, etc.
 type WarmWorkers = LRU Unique AnnexWorker
 
-mkAnnexWorkerLimit :: IO AnnexWorkerLimit
-mkAnnexWorkerLimit = WorkerLimit 
+mkAnnexWorkerLimit :: JobsCounter -> IO AnnexWorkerLimit
+mkAnnexWorkerLimit jobscounter = WorkerLimit 
 	<$> newTMVarIO (1, emptyLRU)
 	<*> pure Nothing
+	<*> pure jobscounter
 
 setAnnexWorkerLimitName :: String -> AnnexWorkerLimit -> AnnexWorkerLimit
 setAnnexWorkerLimitName name workerlimit@(WorkerLimit {}) =
@@ -152,7 +177,7 @@ setAnnexWorkerLimit WorkerLimit { workerLimit = v } nworkers =
 	atomically $ do
 		(_, lru) <- takeTMVar v
 		putTMVar v (nworkers, lru)
-setAnnexWorkerLimit NoWorkerLimit _ = noop
+setAnnexWorkerLimit (NoWorkerLimit {}) _ = noop
 
 describeAnnexWorker :: AnnexWorkerLimit -> Unique -> String
 describeAnnexWorker (WorkerLimit { workerLimitName = Just name }) workerid =
@@ -173,7 +198,7 @@ allocateAnnexWorker
 	-> STM ((AnnexWorker, Unique), WorkerStage)
 	-> IO ((AnnexWorker, Unique), WorkerStage)
 allocateAnnexWorker workerlimit a = 
-	atomically (allocateAnnexWorker' workerlimit a)
+	atomically (allocateAnnexWorkerSTM workerlimit a)
 		>>= allocatedAnnexWorker workerlimit a
 
 allocateAnnexWorkerNonBlocking
@@ -182,19 +207,19 @@ allocateAnnexWorkerNonBlocking
 	-> IO (Maybe ((AnnexWorker, Unique), WorkerStage))
 allocateAnnexWorkerNonBlocking workerlimit a = do
 	r <- atomically $
-		(Just <$> allocateAnnexWorker' workerlimit a)
+		(Just <$> allocateAnnexWorkerSTM workerlimit a)
 			`orElse`
 		return Nothing
 	case r of
 		Nothing -> return Nothing
 		Just r' -> Just <$> allocatedAnnexWorker workerlimit a r'
 
-allocateAnnexWorker'
+allocateAnnexWorkerSTM
 	:: AnnexWorkerLimit
 	-> STM ((AnnexWorker, Unique), WorkerStage)
 	-> STM (Either (Unique, AnnexWorker) ((AnnexWorker, Unique), WorkerStage))
-allocateAnnexWorker' NoWorkerLimit a = Right <$> a
-allocateAnnexWorker' (WorkerLimit { workerLimit = v }) a = do
+allocateAnnexWorkerSTM (NoWorkerLimit {}) a = Right <$> a
+allocateAnnexWorkerSTM (WorkerLimit { workerLimit = v }) a = do
 	(n, warm) <- takeTMVar v
 	if n < 1
 		then case popLRU warm of
@@ -232,12 +257,12 @@ postQueusceAnnexWorker (WorkerLimit { workerLimit = v }) a = do
 	res@((_, workerid), _) <- a
 	putTMVar v (n, removeLRU warm workerid)
 	return res
-postQueusceAnnexWorker NoWorkerLimit a = a
+postQueusceAnnexWorker (NoWorkerLimit {}) a = a
 
 -- Called after allocateAnnexWorker has allocated a worker,
 -- and it is done being used.
 deallocateAnnexWorker :: AnnexWorkerLimit -> AnnexWorker -> Unique -> STM ()
-deallocateAnnexWorker NoWorkerLimit _ _ = noop
+deallocateAnnexWorker (NoWorkerLimit {}) _ _ = noop
 deallocateAnnexWorker (WorkerLimit { workerLimit = v }) worker workerid = do
 	(n, warm) <- takeTMVar v
 	let warm' = addLRU warm workerid worker
@@ -277,7 +302,7 @@ quiesceAllIdleAnnexWorkers workerpool = do
 -- With NoWorkerLimit, there is no need to quiesce here, because there
 -- is only one such Annex state.
 quiesceRequestAnnex :: AnnexWorkerLimit -> Annex ()
-quiesceRequestAnnex NoWorkerLimit = noop
+quiesceRequestAnnex (NoWorkerLimit {}) = noop
 quiesceRequestAnnex (WorkerLimit {}) = quiesce True
 
 handleRequestAnnex :: PerRepoServerState -> Annex a -> IO (Either SomeException a)
