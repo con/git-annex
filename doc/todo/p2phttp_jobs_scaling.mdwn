@@ -63,7 +63,17 @@ A plan to fix this:
   It seems likely it won't release resources.
 
   Why is using relv to have the servicer run an IO action necessary at all?
-  Why not just run it?
+  Why not just run it? Looking back to when relv was introduced, 
+  in [[!commit edf8a3df2d5c0718c557f9aa35d7054968408aa6]], it used to be an
+  Annex action. Later it changed to an IO action. So, it should be possible
+  to eliminate it, and let releaseP2PConnection and such run their own IO
+  action, rather than relying on the repo state's servicer thread to still
+  be running. Unless their IO action uses an Annex runner belonging to the
+  repo state. Need to verify that none do.
+
+* The ProxyRunnerMap getlost when a repo state is freed, which will
+  probably leak resources. It should be ok to just shut down all proxies
+  for a repo when freeing its state.
 
 * Have allocateAnnexWorker use a quantity semaphore shared across all
   repositories, to limit the total number of active worker threads
