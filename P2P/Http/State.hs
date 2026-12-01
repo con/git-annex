@@ -42,21 +42,28 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
 
+-- This has a fast path and a two slow paths. The slow paths avoid
+-- blocking the fast path for long, and only one slow path can run at
+-- a time.
+--
+-- The fast path looks up a uuid in the servedRepos, finds it in the
+-- activeRepos LRU as well, updates the LRU, and returns the state.
+--
+-- When it's not in the LRU, a slow path removes the oldest state
+-- from the LRU (when it's full), and shuts it down, waiting for
+-- anything using it to finish. Then it starts up a new state.
+--
+-- When it's not in the servedRepos, the other slow path uses updateRepos.
 getPerRepoServerState :: TMVar P2PHttpServerState -> B64UUID ServerSide -> IO (Maybe PerRepoServerState)
-getPerRepoServerState mstv su =
-	findst >>= \case
-		Just (Right st) -> return (Just st)
-		Just (Left _) -> addst
-		Nothing -> do
-			{- XXX Rescan for new repositories
-				mst' <- atomically $ takeTMVar mstv
-				mst'' <- updateRepos mst' mst'
-				debug "P2P.Http" "Rescanned for repositories."
-				atomically $ lookuplru mst''
-			-}
-			return Nothing
+getPerRepoServerState mstv su = go update
   where
 	u = fromB64UUID su
+
+	go updateaction = 
+		findst >>= \case
+			Just (Right st) -> return (Just st)
+			Just (Left _) -> addst
+			Nothing -> updateaction
 	
 	findst = atomically $ do
 		mst <- takeTMVar mstv
@@ -123,6 +130,73 @@ getPerRepoServerState mstv su =
 
 	endupdate mst = atomically $
 		putTMVar (updateSem mst) ()
+	
+	update = do
+		res <- serializeupdates $ \mst -> do
+			-- Check again in case we blocked while another
+			-- update added the same repo.
+			findst >>= \case
+				Just (Right st) ->
+					return (Right (Just st))
+				Just (Left repopath) -> 
+					Right <$> addst' repopath
+						(startPerRepoServerState mst)
+				Nothing -> 
+					Left <$> update'
+						(servedRepos mst)
+						(updateRepos mst)
+		case res of
+			Right (Just st) -> return (Just st)
+			Right Nothing -> return Nothing
+			Left True -> go (return Nothing)
+			Left False -> return Nothing
+	
+	update' servedrepos updaterepos = do
+		UpdateResult changes <- updaterepos servedrepos
+		if null changes
+			then return False
+			else do
+				debug "P2P.Http" "Rescanned for repositories."
+				updatestate changes
+				return True
+	
+	-- Remove all changed repos from the activeRepos LRU,
+	-- and stop their per-repo states. This way, deleted repos
+	-- will be forgotten about, and repos that added/changed a UUID
+	-- will have their state restarted next time used.
+	updatestate changes = do
+		oldsts <- atomically $ do
+			mst <- takeTMVar mstv
+			let !(servedrepos, changedrepos) = 
+				applychanges changes (servedRepos mst) S.empty
+			let !(lru, oldsts) = removechangedrepos []
+				(S.toList changedrepos)
+				(activeRepos mst)
+			putTMVar mstv $ mst
+				{ servedRepos = servedrepos
+				, activeRepos = lru
+				}
+			return oldsts
+		forM_ oldsts $ \(oldst, oldrepopath) -> do
+			debug "P2P.Http" $ concat
+				[ "Updating repository "
+				, fromOsPath oldrepopath
+				]
+			perRepoServerStateShutdown oldst
+
+	applychanges [] m s = (m, s)
+	applychanges (AddedRepo u' p:cs) m s = 
+		applychanges cs (M.insert u' p m) (S.insert p s)
+	applychanges (RemovedRepo u' p:cs) m s =
+		applychanges cs (M.delete u' m) (S.insert p s)
+
+	removechangedrepos sts [] lru = (lru, sts)
+	removechangedrepos sts (r:rs) lru =
+		case takeLRU lru r of
+			(lru', Nothing) ->
+				removechangedrepos sts rs lru'
+			(lru', Just oldst) ->
+				removechangedrepos ((oldst, r):sts) rs lru'
 
 serverShutdownCleanup :: TMVar P2PHttpServerState -> IO ()
 serverShutdownCleanup mstv = do

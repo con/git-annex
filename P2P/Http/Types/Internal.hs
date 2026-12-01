@@ -31,8 +31,6 @@ data P2PHttpServerState = P2PHttpServerState
 	, startPerRepoServerState :: OsPath -> IO (Maybe PerRepoServerState)
 	}
 
-type UpdateRepos = P2PHttpServerState -> IO P2PHttpServerState
-
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
 	, annexWorkerPool :: AnnexWorkerPool
@@ -163,3 +161,16 @@ instance Show ProxyConnection where
 		, show (proxyConnectionRemoteUUID pc)
 		]
 
+type UpdateRepos = M.Map UUID OsPath -> IO UpdateResult
+
+newtype UpdateResult = UpdateResult [RepoChange]
+
+data RepoChange
+	= AddedRepo UUID OsPath
+	-- ^ This can be the addition of a new repo, a repo being replaced
+	-- with a new one with a different UUID, or the addition of a
+	-- new proxy to an existing repo.
+	| RemovedRepo UUID OsPath
+	-- ^ This can be the removal of a repo, or the removal of a proxy
+	-- from a repo.
+	deriving (Show)
