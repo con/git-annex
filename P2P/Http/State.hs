@@ -240,24 +240,29 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, lockedfilesqsemOpt :: LockedFilesQSem
 	, proxypoolOpt :: TMVar ProxyConnectionPool
 	, workerlimitOpt :: AnnexWorkerLimit
+	, updateReposOpt :: UpdateRepos
 	}
+
+getRepoUUIDS :: Git.Repo -> IO [UUID]
+getRepoUUIDS r = do
+	strd <- Annex.new r
+	Annex.eval strd $ do
+		u <- getUUID
+		proxies <- M.lookup u <$> getProxies
+		quiesce True
+		return $ u : map proxyRemoteUUID (maybe [] S.toList proxies)
 
 mkP2PHttpServerState :: PerRepoServerStateOpts -> [(OsPath, Git.Repo)] -> IO P2PHttpServerState
 mkP2PHttpServerState opts repos = do
 	ls <- forM repos $ \(repopath, r) -> do
-		strd <- Annex.new r
-		Annex.eval strd $ do
-			u <- getUUID
-			proxies <- M.lookup u <$> getProxies
-			let servinguuids = u : map proxyRemoteUUID (maybe [] S.toList proxies)
-			quiesce True
-			return $ zip servinguuids (repeat repopath)
+		servinguuids <- getRepoUUIDS r
+		return $ zip servinguuids (repeat repopath)
 	updatesem <- newTMVarIO ()
 	return $ P2PHttpServerState
 		{ servedRepos = M.fromList (concat ls)
 		, activeRepos = emptyLRU
 		, maxActiveRepos = maxactivereposOpt opts
-		, updateRepos = error "TODO" -- XXX
+		, updateRepos = updateReposOpt opts
 		, updateSem = updatesem
 		, startPerRepoServerState = mkPerRepoServerState opts
 		}

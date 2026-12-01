@@ -161,6 +161,8 @@ instance Show ProxyConnection where
 		, show (proxyConnectionRemoteUUID pc)
 		]
 
+-- Finds new and changed repositories for the server to serve.
+-- The input is the current map of repositories that is being served.
 type UpdateRepos = M.Map UUID OsPath -> IO UpdateResult
 
 newtype UpdateResult = UpdateResult [RepoChange]

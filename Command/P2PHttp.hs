@@ -36,6 +36,7 @@ import Network.Socket (PortNumber)
 import qualified Network.Socket as Socket
 import System.PosixCompat.Files (isSymbolicLink)
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Data.String
 import Control.Concurrent.STM
 
@@ -159,7 +160,9 @@ startAnnex o
 			debugenabled <- Annex.getRead Annex.debugenabled
 			debugselector <- Annex.getRead Annex.debugselector
 			let workerlimit = NoWorkerLimit jobscounter
-			opts <- liftIO $ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o
+			opts <- liftIO $ mkPerRepoServerStateOpts
+				workerlimit noUpdateRepos
+				debugenabled debugselector o
 			repo <- Annex.gitRepo
 			st <- liftIO $ mkP2PHttpServerState opts
 				[(repoPath repo, repo)]
@@ -181,7 +184,9 @@ startIO o
 				DebugSelector _ -> True
 			jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
 			workerlimit <- mkAnnexWorkerLimit jobscounter
-			opts <- mkPerRepoServerStateOpts workerlimit debugenabled debugselector o
+			opts <- mkPerRepoServerStateOpts
+				workerlimit (updateReposDirs o)
+				debugenabled debugselector o
 			repos <- findRepos o
 			mkP2PHttpServerState opts repos		
 		runServer o st
@@ -333,8 +338,14 @@ findRepos o = do
 					(const (return []))
 				)
 
-mkPerRepoServerStateOpts :: AnnexWorkerLimit -> Bool -> DebugSelector -> Options -> IO PerRepoServerStateOpts
-mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
+mkPerRepoServerStateOpts
+	:: AnnexWorkerLimit
+	-> UpdateRepos
+	-> Bool
+	-> DebugSelector
+	-> Options
+	-> IO PerRepoServerStateOpts
+mkPerRepoServerStateOpts workerlimit updaterepos debugenabled debugselector o = do
 	authenv <- getAuthEnv
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	proxypool <- mkProxyConnectionPool
@@ -354,4 +365,24 @@ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
 		, lockedfilesqsemOpt = lockedfilesqsem
 		, proxypoolOpt = proxypool
 		, workerlimitOpt = workerlimit
+		, updateReposOpt = updaterepos
 		}
+
+noUpdateRepos :: UpdateRepos
+noUpdateRepos _ = return (UpdateResult [])
+
+updateReposDirs :: Options -> UpdateRepos
+updateReposDirs o m = findRepos o >>= go M.empty
+  where
+	go m' [] = do
+		let s = S.fromList $ M.toList m
+		let s' = S.fromList $ M.toList m'
+		let added = map (uncurry AddedRepo)
+			(S.toList $ S.difference s' s)
+		let removed = map (uncurry RemovedRepo)
+			(S.toList $ S.difference s s')
+		return $ UpdateResult $ removed ++ added
+	go m' ((repopath, r):rest) = do
+		uuids <- getRepoUUIDS r
+		let m'' = foldl (\n u -> M.insert u repopath n) m' uuids
+		go m'' rest
