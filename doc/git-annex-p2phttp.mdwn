@@ -203,6 +203,12 @@ convenient way to download the content of any key, by using the path
 
   Please think carefully before enabling this option.
 
+* `--serverlog=filename`
+
+  Write a HTTP server log to the file, in NCSA common log format.
+
+* Also the [[git-annex-common-options]](1) can be used.
+
 # SEE ALSO
 
 [[git-annex]](1)

@@ -23,11 +23,14 @@ import Annex.UUID
 import qualified Git.Construct
 import qualified Annex
 import Types.Concurrency
+import qualified Utility.FileIO as F
 import qualified Utility.RawFilePath as R
 import Utility.FileMode
 import Git
 
 import Servant
+import Network.Wai
+import Network.HTTP.Types
 import qualified Network.Wai.Handler.Warp as Warp
 import qualified Network.Wai.Handler.WarpTLS as Warp
 import Network.Socket (PortNumber)
@@ -35,6 +38,9 @@ import qualified Network.Socket as Socket
 import System.PosixCompat.Files (isSymbolicLink)
 import qualified Data.Map as M
 import Data.String
+import Data.Char
+import Data.Time.Clock
+import Data.Time.Format
 import Control.Concurrent.STM
 
 cmd :: Command
@@ -63,6 +69,7 @@ data Options = Options
 	, cpusOption :: Maybe Cpus
 	, lockedFilesOption :: Maybe Integer
 	, directoryOption :: [FilePath]
+	, serverlogOption :: Maybe FilePath
 	}
 
 optParser :: CmdParamsDesc -> Parser Options
@@ -133,6 +140,10 @@ optParser _ = Options
 		( long "directory" <> metavar paramPath
 		<> help "serve repositories in subdirectories of a directory"
 		))
+	<*> optional (strOption
+		( long "serverlog" <> metavar paramPath
+		<> help "write a server log to a file"
+		))
 
 startAnnex :: Options -> Annex ()
 startAnnex o
@@ -186,8 +197,16 @@ runServer o mst = do
 	go mstv `finally` serverShutdownCleanup mstv
   where
 	go mstv = do
-		let settings = Warp.setPort port $ Warp.setHost host $
-			disableSlowlorisPrevention $ Warp.defaultSettings
+		logger <- case serverlogOption o of
+			Just logfile -> do
+				h <- F.openFile (toOsPath logfile) AppendMode
+				return $ serverLogger h
+			Nothing -> return debugLogger
+		let settings = Warp.setPort port $
+			Warp.setHost host $
+			Warp.setLogger logger $
+			disableSlowlorisPrevention $
+			Warp.defaultSettings
 		let app = p2pHttpApp mstv
 		case (certFileOption o, privateKeyFileOption o) of
 			(Nothing, Nothing) -> case socketOption o of
@@ -219,6 +238,36 @@ runServer o mst = do
 		Socket.bind sock $ Socket.SockAddrUnix socketpath
 		Socket.listen sock Socket.maxListenQueue
 		return sock
+
+serverLogger :: Handle -> Request -> Status -> Maybe Integer -> IO ()
+serverLogger h request status sz = do
+	t <- getCurrentTime
+	hPutStrLn h $ commonLogFormat request status sz (Just t)
+	hFlush h
+
+debugLogger :: Request -> Status -> Maybe Integer -> IO ()
+debugLogger request status sz = 
+	debug "HTTP" $ commonLogFormat request status sz Nothing
+
+-- NCSA common log format plus user-agent at the end.
+commonLogFormat :: Request -> Status -> Maybe Integer -> Maybe UTCTime -> String
+commonLogFormat request status sz date = unwords
+	[ drophostport (show (remoteHost request))
+	, "-"
+	, "-"
+	, maybe "-" (formatTime defaultTimeLocale dateformat) date
+	, "\"" ++ decodeBS (requestMethod request)
+	, decodeBS (rawPathInfo request) ++ decodeBS (rawQueryString request)
+	, show (httpVersion request) ++ "\""
+	, show (statusCode status)
+	, maybe "-" show sz
+	, case requestHeaderUserAgent request of
+		Nothing -> ""
+		Just ua -> "\"" ++ decodeBS ua ++ "\""
+	]
+  where
+	drophostport = dropWhileEnd (\c -> c == ':' || isNumber c)
+	dateformat = "[%d/%b/%Y:%H:%M:%S %z]"
 
 mkGetServerMode :: M.Map Auth P2P.ServerMode -> Options -> GetServerMode
 mkGetServerMode _ o _ Nothing
