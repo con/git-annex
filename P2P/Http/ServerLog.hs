@@ -23,18 +23,20 @@ mkServerLogger
 	:: Maybe OsPath
 	-> IO (Request -> Status -> Maybe Integer -> IO ())
 mkServerLogger mlogfile = do
-	filelogger <- case mlogfile of
+	(gettime, filelogger) <- case mlogfile of
 		Just logfile -> do
 			h <- F.openFile logfile AppendMode
-			return $ \request status sz -> do
-				t <- getCurrentTime
-				hPutStrLn h $ commonLogFormat request status sz (Just t)
+			let logger = \logline -> do
+				hPutStrLn h logline
 				hFlush h
-		Nothing -> return $ \_ _ _ -> noop
+			return (Just <$> getCurrentTime, logger)
+		Nothing -> return (pure Nothing, const noop)
 	debugselector <- getDebugSelector
 	return $ \request status sz -> do
-		filelogger request status sz
-		Utility.Debug.fastDebug debugselector "P2P.ServerLog" $ commonLogFormat request status sz Nothing
+		t <- gettime
+		let logline = commonLogFormat request status sz t
+		filelogger logline
+		Utility.Debug.fastDebug debugselector "P2P.ServerLog" logline
 
 -- NCSA common log format plus user-agent at the end.
 commonLogFormat :: Request -> Status -> Maybe Integer -> Maybe UTCTime -> String
