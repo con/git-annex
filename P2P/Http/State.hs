@@ -46,7 +46,7 @@ getPerRepoServerState :: TMVar P2PHttpServerState -> B64UUID ServerSide -> IO (M
 getPerRepoServerState mstv su =
 	findst >>= \case
 		Just (Right st) -> return (Just st)
-		Just (Left repopath) -> addst repopath
+		Just (Left _) -> addst
 		Nothing -> do
 			{- XXX Rescan for new repositories
 				mst' <- atomically $ takeTMVar mstv
@@ -74,7 +74,16 @@ getPerRepoServerState mstv su =
 				putTMVar mstv mst
 				return Nothing
 
-	addst repopath = serializeupdates $ \stalemst -> do
+	addst = serializeupdates $ \mst -> do
+		-- Check again in case we blocked while another update 
+		-- added the same repo.
+		findst >>= \case
+			Just (Right st) -> return (Just st)
+			Just (Left repopath) -> addst' repopath
+				(startPerRepoServerState mst)
+			Nothing -> return Nothing
+	
+	addst' repopath startst = do
 		trimlru >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
@@ -83,7 +92,7 @@ getPerRepoServerState mstv su =
 					[ "Deactivated repository "
 					, fromOsPath oldrepopath
 					]
-		(startPerRepoServerState stalemst) repopath >>= \case
+		startst repopath >>= \case
 			Just newst -> do
 				atomically $ do
 					mst <- takeTMVar mstv
