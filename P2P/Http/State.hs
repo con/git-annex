@@ -152,6 +152,7 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, debugselectorOpt :: DebugSelector
 	, getservermodeOpt :: GetServerMode
 	, maxactivereposOpt :: Int
+	, workerpoolsizeOpt :: Maybe Int
 	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
 	, clusterconcurrencyOpt :: ClusterConcurrency
 	, lockedfilesqsemOpt :: LockedFilesQSem
@@ -211,6 +212,7 @@ mkPerRepoServerState' opts = do
 		then return Nothing
 		else Just
 			<$> withAnnexWorkerPool
+				(workerpoolsizeOpt opts')
 				(jobsOpt opts')
 				(cpusOpt opts')
 				workerlimit

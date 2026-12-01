@@ -46,19 +46,26 @@ mkAnnexWorkerMaker r = do
 		return strd'
 
 withAnnexWorkerPool
-	:: Maybe Concurrency
+	:: Maybe Int
+	-> Maybe Concurrency
 	-> Maybe Cpus
 	-> AnnexWorkerLimit
 	-> AnnexWorkerMaker
 	-> (AnnexWorkerPool -> ProxyRunnerMap -> Annex a)
 	-> Annex a
-withAnnexWorkerPool mconc mcpus workerlimit maker a = do
-	maybe noop setCpus mcpus
+withAnnexWorkerPool workerpoolsize jobs cpus workerlimit maker a = do
+	maybe noop setCpus cpus
+	let mconc = case workerpoolsize of
+		Just n -> Just $ Concurrent $ max 2 n
+		Nothing -> case jobs of
+			Just (Concurrent n) -> Just $ Concurrent $ max 2 n
+			Just ConcurrentPerCpu -> Just ConcurrentPerCpu
+			_ -> Just $ Concurrent 2
 	maybe noop (setConcurrency . ConcurrencyCmdLine) mconc
 	startConcurrency' serverStages $ \nworkers ->
 		Annex.getState Annex.workers >>= \case
-			Nothing -> giveup "Use --jobs or set annex.jobs to configure the number of worker threads."
 			Just wpv -> go wpv nworkers
+			Nothing -> error "internal"
   where
 	stages = transferStages
 	go wpv nworkers = case workerlimit of

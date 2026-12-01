@@ -58,11 +58,8 @@ convenient way to download the content of any key, by using the path
 
 * `--jobs=N` `-JN`
 
-  This or annex.jobs must be set to configure the number of worker
-  threads, per repository served, that serve connections to the webserver.
-
-  This must be set to 2 or more, since the webserver needs one thread
-  for itself. 
+  This or annex.jobs must be set to configure the number of jobs
+  that the webserver can handle at the same time.
 
   Each additional job lets the webserver serve one more concurrent request.
   When there are too many requests to serve all at once, the webserver will
@@ -71,9 +68,8 @@ convenient way to download the content of any key, by using the path
   A conservative starting place would be one worker per CPU core:
   `--jobs=cpus`
 
-  However, to avoid delays, this can be set to much higher values.
-  Avoid setting it so high that the server runs out of file descriptors
-  or other resources.
+  However, it may improve performance to set this to higher values, since
+  most jobs don't use the full power of a CPU core.
 
 * `--cpus=N`
 
@@ -85,17 +81,32 @@ convenient way to download the content of any key, by using the path
 * `--activerepositories=N`
 
   This is the maximum number of repositories that can be served
-  at the same time. Each active repository takes some memory, so 
-  when using --directory to serve large numbers of repositories, only
-  having a subset of all the repositories active limits the memory use.
+  at the same time. Each active repository takes some memory and other
+  resources, so this is useful when using --directory to serve large
+  numbers of repositories.
 
   The downside of setting this to less than the total number of
   repositories served is that, when a request comes in for a repository
-  that was not recently active, more work has to be done to serve it.
-  Also, the server may need to block serving new requests until the
-  repository can be activated.
+  that was not recently active, more work has to be done to prepare
+  to serve it. Also, the server may need to block new requests from
+  being processed while waiting for activate the repository.
 
   The default is 100.
+
+* `--workerpool=N`
+
+  Each active repository has a worker pool, and this configures the size of
+  those pools.
+
+  The default is the number of jobs as configured by eg `--jobs`.
+
+  To avoid the worker pools taking up too much memory or other resources,
+  it may make sense to set this to a smaller number than the total number
+  of jobs.
+
+  If there are some very busy repositories, and other less active
+  repositories, setting this to a smaller number can prevent the busy
+  repositories from using more than their fair share of resources.
 
 * `--proxyconnections=N`
 
