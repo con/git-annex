@@ -82,6 +82,21 @@ convenient way to download the content of any key, by using the path
   Setting `--jobs=100 --cpus=2` will make the web server only use 2 cpu
   cores, but use threads to serve up to 100 concurrent requests.
 
+* `--activerepositories=N`
+
+  This is the maximum number of repositories that can be served
+  at the same time. Each active repository takes some memory, so 
+  when using --directory to serve large numbers of repositories, only
+  having a subset of all the repositories active limits the memory use.
+
+  The downside of setting this to less than the total number of
+  repositories served is that, when a request comes in for a repository
+  that was not recently active, more work has to be done to serve it.
+  Also, the server may need to block serving new requests until the
+  repository can be activated.
+
+  The default is 100.
+
 * `--proxyconnections=N`
 
   When serving a repository that is configured to act as a proxy for some

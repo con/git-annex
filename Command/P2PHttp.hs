@@ -58,6 +58,7 @@ data Options = Options
 	, unauthAppendOnlyOption :: Bool
 	, unauthNoLockingOption :: Bool
 	, wideOpenOption :: Bool
+	, maxActiveReposOption :: Maybe Int
 	, proxyConnectionsOption :: Maybe Int
 	, jobsOption :: Maybe Concurrency
 	, clusterJobsOption :: Maybe Int
@@ -117,6 +118,10 @@ optParser _ = Options
 		( long "wideopen"
 		<> help "give unauthenticated users full read+write access"
 		)
+	<*> optional (option auto
+		( long "activerepositories" <> metavar paramNumber
+		<> help "maximum number of repositories that can be served at the same time"
+		))
 	<*> optional (option auto
 		( long "proxyconnections" <> metavar paramNumber
 		<> help "maximum number of idle connections when proxying"
@@ -330,6 +335,8 @@ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
 		, getservermodeOpt = mkGetServerMode authenv o
+		, maxactivereposOpt = 
+			fromMaybe 100 $ maxActiveReposOption o
 		, proxyconnectionpoolsizeOpt = 
 			fromMaybe 1 $ proxyConnectionsOption o
 		, clusterconcurrencyOpt =

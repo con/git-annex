@@ -151,6 +151,7 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, debugenabledOpt :: Bool
 	, debugselectorOpt :: DebugSelector
 	, getservermodeOpt :: GetServerMode
+	, maxactivereposOpt :: Int
 	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
 	, clusterconcurrencyOpt :: ClusterConcurrency
 	, lockedfilesqsemOpt :: LockedFilesQSem
@@ -172,7 +173,7 @@ mkP2PHttpServerState opts repos = do
 	return $ P2PHttpServerState
 		{ servedRepos = M.fromList (concat ls)
 		, activeRepos = emptyLRU
-		, maxActiveRepos = 1 -- XXX add an option for this
+		, maxActiveRepos = maxactivereposOpt opts
 		, updateRepos = error "TODO" -- XXX
 		, updateSem = updatesem
 		, startPerRepoServerState = mkPerRepoServerState opts
