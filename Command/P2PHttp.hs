@@ -197,11 +197,7 @@ runServer o mst = do
 	go mstv `finally` serverShutdownCleanup mstv
   where
 	go mstv = do
-		logger <- case serverlogOption o of
-			Just logfile -> do
-				h <- F.openFile (toOsPath logfile) AppendMode
-				return $ serverLogger h
-			Nothing -> return debugLogger
+		logger <- mkServerLogger (toOsPath <$> serverlogOption o)
 		let settings = Warp.setPort port $
 			Warp.setHost host $
 			Warp.setLogger logger $
@@ -238,16 +234,23 @@ runServer o mst = do
 		Socket.bind sock $ Socket.SockAddrUnix socketpath
 		Socket.listen sock Socket.maxListenQueue
 		return sock
-
-serverLogger :: Handle -> Request -> Status -> Maybe Integer -> IO ()
-serverLogger h request status sz = do
-	t <- getCurrentTime
-	hPutStrLn h $ commonLogFormat request status sz (Just t)
-	hFlush h
-
-debugLogger :: Request -> Status -> Maybe Integer -> IO ()
-debugLogger request status sz = 
-	debug "HTTP" $ commonLogFormat request status sz Nothing
+		
+mkServerLogger
+	:: Maybe OsPath
+	-> IO (Request -> Status -> Maybe Integer -> IO ())
+mkServerLogger mlogfile = do
+	filelogger <- case mlogfile of
+		Just logfile -> do
+			h <- F.openFile logfile AppendMode
+			return $ \request status sz -> do
+				t <- getCurrentTime
+				hPutStrLn h $ commonLogFormat request status sz (Just t)
+				hFlush h
+		Nothing -> return $ \_ _ _ -> noop
+	debugselector <- getDebugSelector
+	return $ \request status sz -> do
+		filelogger request status sz
+		Utility.Debug.fastDebug debugselector "P2P.ServerLog" $ commonLogFormat request status sz Nothing
 
 -- NCSA common log format plus user-agent at the end.
 commonLogFormat :: Request -> Status -> Maybe Integer -> Maybe UTCTime -> String
