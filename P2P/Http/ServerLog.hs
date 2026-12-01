@@ -11,6 +11,7 @@ module P2P.Http.ServerLog where
 
 import Common
 import Utility.Debug
+import Utility.SafeOutput
 import qualified Utility.FileIO as F
 
 import Network.Wai
@@ -27,7 +28,7 @@ mkServerLogger mlogfile = do
 		Just logfile -> do
 			h <- F.openFile logfile AppendMode
 			let logger = \logline -> do
-				hPutStrLn h logline
+				hPutStrLn h $ safeOutput logline
 				hFlush h
 			return (Just <$> getCurrentTime, logger)
 		Nothing -> return (pure Nothing, const noop)
