@@ -348,6 +348,7 @@ mkPerRepoServerStateOpts
 mkPerRepoServerStateOpts workerlimit updaterepos debugenabled debugselector o = do
 	authenv <- getAuthEnv
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
+	openlocks <- liftIO $ newTMVarIO mempty
 	proxypool <- mkProxyConnectionPool
 	return $ PerRepoServerStateOpts
 		{ cpusOpt = cpusOption o
@@ -363,6 +364,7 @@ mkPerRepoServerStateOpts workerlimit updaterepos debugenabled debugselector o = 
 		, clusterconcurrencyOpt =
 			fromMaybe 1 $ clusterJobsOption o
 		, lockedfilesqsemOpt = lockedfilesqsem
+		, openlocksOpt = openlocks
 		, proxypoolOpt = proxypool
 		, workerlimitOpt = workerlimit
 		, updateReposOpt = updaterepos

@@ -238,6 +238,7 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
 	, clusterconcurrencyOpt :: ClusterConcurrency
 	, lockedfilesqsemOpt :: LockedFilesQSem
+	, openlocksOpt :: TMVar (M.Map LockID Locker)
 	, proxypoolOpt :: TMVar ProxyConnectionPool
 	, workerlimitOpt :: AnnexWorkerLimit
 	, updateReposOpt :: UpdateRepos
@@ -321,7 +322,6 @@ mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 		servicer myuuid myproxies reqv relv endv
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
-	openlocks <- liftIO $ newTMVarIO mempty
 	branchchanges <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
 		branchCommitter branchchanges annexstate annexread endv (workerlimitOpt opts) workerpool
@@ -339,7 +339,7 @@ mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 		, annexState = annexstate
 		, annexRead = annexread
 		, getServerMode = getservermodeOpt opts
-		, openLocks = openlocks
+		, openLocks = openlocksOpt opts
 		, lockedFilesQSem = lockedfilesqsemOpt opts
 		, branchChangesInProgress = branchchanges
 		, perRepoServerStateShutdown = endit
