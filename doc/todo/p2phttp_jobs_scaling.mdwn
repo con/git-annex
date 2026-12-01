@@ -60,7 +60,12 @@ A plan to fix this:
   gets released, it will call releaseP2PConnection, but that uses relv,
   so expects the original repo state's servicer to still be running.
   
-  It seems likely it won't release resources.
+  It seems likely it won't release resources. 
+
+  (Note that this is only a problem for locks, where the P2P connection
+  lingers in the background and later an action is run to close it.
+  For other things that use P2P connections, the above item about blocking
+  perRepoServerStateShutdown will suffice.)
 
   Why is using relv to have the servicer run an IO action necessary at all?
   Why not just run it? Looking back to when relv was introduced, 
@@ -71,7 +76,11 @@ A plan to fix this:
   be running. Unless their IO action uses an Annex runner belonging to the
   repo state. Need to verify that none do.
 
-* The ProxyRunnerMap getlost when a repo state is freed, which will
+  Alternatively, perRepoServerStateShutdown could block as long as there
+  are locks. That would perhaps be susceptable to a DOS though, if the
+  size of the lockpool is larger than --activerepositories.
+
+* The ProxyRunnerMap gets lost when a repo state is freed, which will
   probably leak resources. It should be ok to just shut down all proxies
   for a repo when freeing its state.
 
