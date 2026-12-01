@@ -156,9 +156,12 @@ startIO o
 		giveup "Use the --directory option to specify which git-annex repositories to serve."
 	| otherwise = do
 		st <- do
+			debugselector <- getDebugSelector
+			let debugenabled = case debugselector of
+				NoDebugSelector -> False
+				DebugSelector _ -> True
 			workerlimit <- mkAnnexWorkerLimit
-			let debugenabled = True -- XXX set to false
-			opts <- mkPerRepoServerStateOpts workerlimit debugenabled NoDebugSelector o
+			opts <- mkPerRepoServerStateOpts workerlimit debugenabled debugselector o
 			repos <- findRepos o
 			mkP2PHttpServerState opts repos		
 		runServer o st
