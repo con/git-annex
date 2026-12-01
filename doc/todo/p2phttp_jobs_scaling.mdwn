@@ -52,8 +52,18 @@ A plan to fix this:
   make the handle at the beginning, and release it inside its waitfinal.
 
 * openLocks can need to persist for a while (up to 10 minutes).
-  To avoid that keeping a repo state from being freed, that
-  needs to be moved out of PerRepoServerState.
+  To avoid losing it when freeing a repo state, make all repo states
+  share the same openLocks TMVar. (done)
+
+* What happens when a lock is open, with a P2P connection established
+  to do the locking, and the repo state gets freed? When the lock later
+  gets released, it will call releaseP2PConnection, but that uses relv,
+  so expects the original repo state's servicer to still be running.
+  
+  It seems likely it won't release resources.
+
+  Why is using relv to have the servicer run an IO action necessary at all?
+  Why not just run it?
 
 * Have allocateAnnexWorker use a quantity semaphore shared across all
   repositories, to limit the total number of active worker threads
