@@ -152,7 +152,7 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, debugselectorOpt :: DebugSelector
 	, getservermodeOpt :: GetServerMode
 	, maxactivereposOpt :: Int
-	, workerpoolsizeOpt :: Maybe Int
+	, workerpoolsizeOpt :: WorkerPoolSize
 	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
 	, clusterconcurrencyOpt :: ClusterConcurrency
 	, lockedfilesqsemOpt :: LockedFilesQSem
@@ -213,7 +213,6 @@ mkPerRepoServerState' opts = do
 		else Just
 			<$> withAnnexWorkerPool
 				(workerpoolsizeOpt opts')
-				(jobsOpt opts')
 				(cpusOpt opts')
 				workerlimit
 				maker

@@ -342,7 +342,8 @@ mkPerRepoServerStateOpts workerlimit debugenabled debugselector o = do
 		, getservermodeOpt = mkGetServerMode authenv o
 		, maxactivereposOpt = 
 			fromMaybe 100 $ maxActiveReposOption o
-		, workerpoolsizeOpt = workerPoolSizeOption o
+		, workerpoolsizeOpt =
+			mkWorkerPoolSize (workerPoolSizeOption o) (jobsOption o)
 		, proxyconnectionpoolsizeOpt = 
 			fromMaybe 1 $ proxyConnectionsOption o
 		, clusterconcurrencyOpt =

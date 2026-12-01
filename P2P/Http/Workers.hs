@@ -45,23 +45,27 @@ mkAnnexWorkerMaker r = do
 			startConcurrency serverStages noop
 		return strd'
 
+newtype WorkerPoolSize = WorkerPoolSize Concurrency
+
+mkWorkerPoolSize :: Maybe Int -> Maybe Concurrency -> WorkerPoolSize
+mkWorkerPoolSize workerpoolsize jobs = WorkerPoolSize $
+	case workerpoolsize of
+		Just n -> Concurrent $ max 2 n
+		Nothing -> case jobs of
+			Just (Concurrent n) -> Concurrent $ max 2 n
+			Just ConcurrentPerCpu -> ConcurrentPerCpu
+			_ -> Concurrent 2
+
 withAnnexWorkerPool
-	:: Maybe Int
-	-> Maybe Concurrency
+	:: WorkerPoolSize
 	-> Maybe Cpus
 	-> AnnexWorkerLimit
 	-> AnnexWorkerMaker
 	-> (AnnexWorkerPool -> ProxyRunnerMap -> Annex a)
 	-> Annex a
-withAnnexWorkerPool workerpoolsize jobs cpus workerlimit maker a = do
+withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit maker a = do
 	maybe noop setCpus cpus
-	let mconc = case workerpoolsize of
-		Just n -> Just $ Concurrent $ max 2 n
-		Nothing -> case jobs of
-			Just (Concurrent n) -> Just $ Concurrent $ max 2 n
-			Just ConcurrentPerCpu -> Just ConcurrentPerCpu
-			_ -> Just $ Concurrent 2
-	maybe noop (setConcurrency . ConcurrencyCmdLine) mconc
+	maybe noop (setConcurrency . ConcurrencyCmdLine) (Just workerpoolsize)
 	startConcurrency' serverStages $ \nworkers ->
 		Annex.getState Annex.workers >>= \case
 			Just wpv -> go wpv nworkers
