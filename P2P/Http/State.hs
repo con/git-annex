@@ -336,7 +336,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		quiesceAllIdleAnnexWorkers workerpool
 		ast <- atomically $ readTMVar annexstate
 		Annex.eval (ast, annexread) $
-			quiesceRequestAnnex (workerlimitOpt opts)
+			quiesce True
 	return $ PerRepoServerState 
 		{ acquireP2PConnection = acquireconn reqv annexstate annexread
 		, annexWorkerPool = workerpool
