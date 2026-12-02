@@ -64,6 +64,13 @@ A plan to fix this:
   probably leak resources. It should be ok to just shut down all proxies
   for a repo when freeing its state. TODO
 
+* When --jobs is more than --workerpool, the worker pool can be constantly
+  nearly depleted. That makes every new allocateAnnexWorker quiesce the
+  least recently used one. So commitDb gets run all the time, which is
+  not good for load. And can cause: 
+  "commitDb failed: SQLite3 returned ErrorBusy". It would be better
+  to detect this, and avoid quiescing all the time.
+
 ----
 
 Work underway in `p2phttp_jobs_scaling` branch. --[[Joey]]
