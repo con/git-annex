@@ -195,19 +195,6 @@ allocateAnnexWorker workerlimit a =
 	atomically (allocateAnnexWorkerSTM workerlimit a)
 		>>= allocatedAnnexWorker workerlimit a
 
-allocateAnnexWorkerNonBlocking
-	:: AnnexWorkerLimit
-	-> STM ((AnnexWorker, Unique), WorkerStage)
-	-> IO (Maybe ((AnnexWorker, Unique), WorkerStage))
-allocateAnnexWorkerNonBlocking workerlimit a = do
-	r <- atomically $
-		(Just <$> allocateAnnexWorkerSTM workerlimit a)
-			`orElse`
-		return Nothing
-	case r of
-		Nothing -> return Nothing
-		Just r' -> Just <$> allocatedAnnexWorker workerlimit a r'
-
 allocateAnnexWorkerSTM
 	:: AnnexWorkerLimit
 	-> STM ((AnnexWorker, Unique), WorkerStage)
