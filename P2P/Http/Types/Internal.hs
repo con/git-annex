@@ -14,22 +14,35 @@ import qualified P2P.Protocol as P2P
 import P2P.IO
 import Types.WorkerPool
 import qualified P2P.Proxy as Proxy
+import Logs.Proxy (Proxy, proxyRemoteUUID)
 import Utility.LRU
 
 import Servant (IsSecure)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
 
 data P2PHttpServerState = P2PHttpServerState
-	{ servedRepos :: M.Map UUID OsPath
+	{ servedRepos :: M.Map UUID ServedRepo
 	, activeRepos :: LRU OsPath PerRepoServerState
 	, maxActiveRepos :: Int
 	, updateRepos :: UpdateRepos
 	, updateSem :: TMVar ()
-	, startPerRepoServerState :: OsPath -> IO (Maybe PerRepoServerState)
+	, startPerRepoServerState :: ServedRepo -> IO (Maybe PerRepoServerState)
 	}
+	
+data ServedRepo = ServedRepo
+	{ repoPath :: OsPath
+	, repoUUID :: UUID
+	, repoProxies :: Maybe (S.Set Proxy)
+	}
+	deriving (Eq, Ord)
+
+servedRepoUUIDs :: ServedRepo -> [UUID]
+servedRepoUUIDs r = repoUUID r 
+	: map proxyRemoteUUID (maybe [] S.toList (repoProxies r))
 
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
@@ -163,16 +176,15 @@ instance Show ProxyConnection where
 
 -- Finds new and changed repositories for the server to serve.
 -- The input is the current map of repositories that is being served.
-type UpdateRepos = M.Map UUID OsPath -> IO UpdateResult
+type UpdateRepos = M.Map UUID ServedRepo -> IO UpdateResult
 
 newtype UpdateResult = UpdateResult [RepoChange]
 
 data RepoChange
-	= AddedRepo UUID OsPath
+	= AddedRepo UUID ServedRepo
 	-- ^ This can be the addition of a new repo, a repo being replaced
 	-- with a new one with a different UUID, or the addition of a
 	-- new proxy to an existing repo.
-	| RemovedRepo UUID OsPath
+	| RemovedRepo UUID ServedRepo
 	-- ^ This can be the removal of a repo, or the removal of a proxy
 	-- from a repo.
-	deriving (Show)

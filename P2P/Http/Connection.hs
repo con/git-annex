@@ -35,7 +35,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 
 openProxyConnection
-	::  Maybe (S.Set Logs.Proxy.Proxy)
+	:: Maybe (S.Set Logs.Proxy.Proxy)
 	-> ProxyRunnerMap
 	-> TMVar ProxyConnectionPool
 	-> ProxyConnectionPoolSize

@@ -68,15 +68,15 @@ getPerRepoServerState mstv su = go update
 	findst = atomically $ do
 		mst <- takeTMVar mstv
 		case M.lookup u (servedRepos mst) of
-			Just repopath -> case takeLRU (activeRepos mst) repopath of
+			Just r -> case takeLRU (activeRepos mst) (repoPath r) of
 				(lru, Just st) -> do
-					let !lru' = addLRU lru repopath st
+					let !lru' = addLRU lru (repoPath r) st
 					putTMVar mstv $
 						mst { activeRepos = lru' }
 					return (Just (Right st))
 				(lru, Nothing) -> do
 					putTMVar mstv $ mst { activeRepos = lru }
-					return (Just (Left repopath))
+					return (Just (Left r))
 			Nothing -> do
 				putTMVar mstv mst
 				return Nothing
@@ -86,11 +86,11 @@ getPerRepoServerState mstv su = go update
 		-- added the same repo.
 		findst >>= \case
 			Just (Right st) -> return (Just st)
-			Just (Left repopath) -> addst' repopath
+			Just (Left r) -> addst' r
 				(startPerRepoServerState mst)
 			Nothing -> return Nothing
 	
-	addst' repopath startst = do
+	addst' r startst = do
 		trimlru >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
@@ -99,15 +99,15 @@ getPerRepoServerState mstv su = go update
 					[ "Deactivated repository "
 					, fromOsPath oldrepopath
 					]
-		startst repopath >>= \case
+		startst r >>= \case
 			Just newst -> do
 				atomically $ do
 					mst <- takeTMVar mstv
-					let !lru' = addLRU (activeRepos mst) repopath newst
+					let !lru' = addLRU (activeRepos mst) (repoPath r) newst
 					putTMVar mstv $ mst { activeRepos = lru' }
 				debug "P2P.Http" $ concat
 					[ "Activated repository "
-					, fromOsPath repopath
+					, fromOsPath (repoPath r)
 					]
 				return (Just newst)
 			Nothing -> return Nothing
@@ -138,8 +138,8 @@ getPerRepoServerState mstv su = go update
 			findst >>= \case
 				Just (Right st) ->
 					return (Right (Just st))
-				Just (Left repopath) -> 
-					Right <$> addst' repopath
+				Just (Left r) ->
+					Right <$> addst' r
 						(startPerRepoServerState mst)
 				Nothing -> 
 					Left <$> update'
@@ -177,10 +177,10 @@ getPerRepoServerState mstv su = go update
 				, activeRepos = lru
 				}
 			return oldsts
-		forM_ oldsts $ \(oldst, oldrepopath) -> do
+		forM_ oldsts $ \(oldst, oldr) -> do
 			debug "P2P.Http" $ concat
 				[ "Updating repository "
-				, fromOsPath oldrepopath
+				, fromOsPath (repoPath oldr)
 				]
 			perRepoServerStateShutdown oldst
 
@@ -192,7 +192,7 @@ getPerRepoServerState mstv su = go update
 
 	removechangedrepos sts [] lru = (lru, sts)
 	removechangedrepos sts (r:rs) lru =
-		case takeLRU lru r of
+		case takeLRU lru (repoPath r) of
 			(lru', Nothing) ->
 				removechangedrepos sts rs lru'
 			(lru', Just oldst) ->
@@ -244,20 +244,24 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, updateReposOpt :: UpdateRepos
 	}
 
-getRepoUUIDS :: Git.Repo -> IO [UUID]
-getRepoUUIDS r = do
+getServedRepo :: OsPath -> Git.Repo -> IO ServedRepo
+getServedRepo repopath r = do
 	strd <- Annex.new r
 	Annex.eval strd $ do
 		u <- getUUID
 		proxies <- M.lookup u <$> getProxies
 		quiesce True
-		return $ u : map proxyRemoteUUID (maybe [] S.toList proxies)
+		return $ ServedRepo
+			{ repoPath = repopath
+			, repoUUID = u
+			, repoProxies = proxies
+			}
 
 mkP2PHttpServerState :: PerRepoServerStateOpts -> [(OsPath, Git.Repo)] -> IO P2PHttpServerState
 mkP2PHttpServerState opts repos = do
 	ls <- forM repos $ \(repopath, r) -> do
-		servinguuids <- getRepoUUIDS r
-		return $ zip servinguuids (repeat repopath)
+		servedrepo <- getServedRepo repopath r
+		return $ zip (servedRepoUUIDs servedrepo) (repeat servedrepo)
 	updatesem <- newTMVarIO ()
 	return $ P2PHttpServerState
 		{ servedRepos = M.fromList (concat ls)
@@ -270,10 +274,10 @@ mkP2PHttpServerState opts repos = do
 
 mkPerRepoServerState
 	:: PerRepoServerStateOpts
-	-> OsPath
+	-> ServedRepo
 	-> IO (Maybe PerRepoServerState)
-mkPerRepoServerState opts repopath =
-	Git.Construct.checkForRepo repopath
+mkPerRepoServerState opts servedrepo =
+	Git.Construct.checkForRepo (repoPath servedrepo)
 		>>= maybe (return Nothing) go
   where
 	go loc = do
@@ -283,12 +287,13 @@ mkPerRepoServerState opts repopath =
 			{ Annex.debugenabled = debugenabledOpt opts
 			, Annex.debugselector = debugselectorOpt opts
 			}
-		Annex.eval (st, rd') $ mkPerRepoServerState' opts
+		Annex.eval (st, rd') $ mkPerRepoServerState' opts servedrepo
 
 mkPerRepoServerState'
 	:: PerRepoServerStateOpts
+	-> ServedRepo
 	-> Annex (Maybe PerRepoServerState)
-mkPerRepoServerState' opts = do
+mkPerRepoServerState' opts servedrepo = do
 	r <- Annex.gitRepo
 	let workerlimit = setAnnexWorkerLimitName (Git.repoDescribe r)
 		(workerlimitOpt opts)
@@ -304,22 +309,21 @@ mkPerRepoServerState' opts = do
 				(cpusOpt opts')
 				workerlimit
 				maker
-				(mkPerRepoServerState'' opts')
+				(mkPerRepoServerState'' opts' servedrepo)
 
 mkPerRepoServerState''
 	:: PerRepoServerStateOpts
+	-> ServedRepo
 	-> AnnexWorkerPool
 	-> ProxyRunnerMap
 	-> Annex PerRepoServerState
-mkPerRepoServerState'' opts workerpool proxyrunnermap = do
+mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
-	myuuid <- getUUID
-	myproxies <- M.lookup myuuid <$> getProxies
 	reqv <- liftIO newEmptyTMVarIO
 	relv <- liftIO newEmptyTMVarIO
 	endv <- liftIO newEmptyTMVarIO
 	asyncservicer <- liftIO $ async $
-		servicer myuuid myproxies reqv relv endv
+		servicer reqv relv endv
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
 	branchchanges <- liftIO newEmptyTMVarIO
@@ -352,7 +356,7 @@ mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 		() <- atomically $ takeTMVar ready
 		atomically $ takeTMVar respvar
 
-	servicer myuuid myproxies reqv relv endv = do
+	servicer reqv relv endv = do
 		reqrel <- liftIO $
 			atomically $ 
 				(Right <$> takeTMVar reqv)
@@ -362,16 +366,16 @@ mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 				(Left . Left <$> readTMVar endv)
 		case reqrel of
 			Right (runnertype, annexstate, annexread, connparams, ready, respvar) -> do
-				servicereq runnertype annexstate annexread myuuid myproxies relv connparams ready
+				servicereq runnertype annexstate annexread relv connparams ready
 					>>= atomically . putTMVar respvar
-				servicer myuuid myproxies reqv relv endv
+				servicer reqv relv endv
 			Left (Right releaseconn) -> do
 				void $ tryNonAsync releaseconn
-				servicer myuuid myproxies reqv relv endv
+				servicer reqv relv endv
 			Left (Left ()) -> return ()
 	
-	servicereq runnertype annexstate annexread myuuid myproxies relv connparams ready
-		| connectionServerUUID connparams == myuuid =
+	servicereq runnertype annexstate annexread relv connparams ready
+		| connectionServerUUID connparams == repoUUID servedrepo =
 			localConnection relv connparams runner ready
 		| otherwise = do
 			proxykey <- mkProxyConnectionKey connparams
@@ -380,7 +384,7 @@ mkPerRepoServerState'' opts workerpool proxyrunnermap = do
 				Just (proxykey', conn) -> do
 					proxyrunner <- getProxyRunner proxyrunnermap proxykey'
 					proxyConnection (proxyconnectionpoolsizeOpt opts) relv connparams proxyrunner (proxypoolOpt opts) proxyrunnermap conn ready
-				Nothing -> openProxyConnection myproxies proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey relv connparams ready
+				Nothing -> openProxyConnection (repoProxies servedrepo) proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey relv connparams ready
 	  where
 		runner = annexActionRunner runnertype (workerlimitOpt opts) workerpool annexstate annexread
 

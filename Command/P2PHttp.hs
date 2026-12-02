@@ -165,7 +165,7 @@ startAnnex o
 				debugenabled debugselector o
 			repo <- Annex.gitRepo
 			st <- liftIO $ mkP2PHttpServerState opts
-				[(repoPath repo, repo)]
+				[(Git.repoPath repo, repo)]
 			liftIO $ runServer o st
 		-- Run in a git repository that is not a git-annex repository.
 		, liftIO $ startIO o 
@@ -385,6 +385,7 @@ updateReposDirs o m = findRepos o >>= go M.empty
 			(S.toList $ S.difference s s')
 		return $ UpdateResult $ removed ++ added
 	go m' ((repopath, r):rest) = do
-		uuids <- getRepoUUIDS r
-		let m'' = foldl (\n u -> M.insert u repopath n) m' uuids
+		servedrepo <- getServedRepo repopath r
+		let m'' = foldl (\n u -> M.insert u servedrepo n) m'
+			(servedRepoUUIDs servedrepo)
 		go m'' rest
