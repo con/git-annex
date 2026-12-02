@@ -91,12 +91,6 @@ inAnnexWorker workerlimit poolv annexaction =
 	allocateAnnexWorker workerlimit (waitStartWorkerSlot poolv)
 		>>= inAnnexWorker' workerlimit poolv annexaction
 
-inAnnexWorkerNonBlocking :: AnnexWorkerLimit -> AnnexWorkerPool -> Annex a -> IO (Maybe (Either SomeException a))
-inAnnexWorkerNonBlocking workerlimit poolv annexaction =
-	allocateAnnexWorkerNonBlocking workerlimit (waitStartWorkerSlot poolv) >>= \case
-		Nothing -> return Nothing
-		Just v -> Just <$> inAnnexWorker' workerlimit poolv annexaction v
-
 inAnnexWorker'
 	:: AnnexWorkerLimit
 	-> AnnexWorkerPool
@@ -294,20 +288,6 @@ quiesceAllIdleAnnexWorkers workerpool = do
 		tryNonAsync $ Annex.eval workerstrd $
 			quiesce True 
 
--- When there is a WorkerLimit, handleRequestAnnex may warm up
--- an Annex state, starting helper processes, opening file handles etc.
--- Quiesce it here to avoid one such Annex state per served repository
--- remaining warmed up.
---
--- With SingleRepoWorkerLimit, there is no need to quiesce here,
--- it's best to keep everything warmed up when serving a single repo.
-quiesceRequestAnnex :: AnnexWorkerLimit -> Annex ()
-quiesceRequestAnnex (SingleRepoWorkerLimit {}) = noop
-quiesceRequestAnnex (WorkerLimit {}) = quiesce True
-
-handleRequestAnnex :: PerRepoServerState -> Annex a -> IO (Either SomeException a)
-handleRequestAnnex st = handleRequestAnnex' (annexState st) (annexRead st)
-
 handleRequestAnnex' :: TMVar Annex.AnnexState -> Annex.AnnexRead -> Annex a -> IO (Either SomeException a)
 handleRequestAnnex' stv rd a = do
 	ast <- atomically $ readTMVar stv
@@ -321,12 +301,6 @@ handleRequestAnnex' stv rd a = do
 	atomically $ putTMVar stv ast''
 
 	return res
-
-annexActionRunner :: AnnexActionRunner -> AnnexWorkerLimit -> AnnexWorkerPool -> TMVar Annex.AnnexState -> Annex.AnnexRead -> Annex a -> IO (Either SomeException a)
-annexActionRunner WorkerPoolRunner workerlimit workerpool _ _ =
-	inAnnexWorker workerlimit workerpool
-annexActionRunner RequestRunner _ _ st rd =
-	handleRequestAnnex' st rd
 
 getProxyRunner :: ProxyRunnerMap -> ProxyConnectionKey -> IO ProxyRunner
 getProxyRunner v k = do

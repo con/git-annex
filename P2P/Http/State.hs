@@ -320,33 +320,51 @@ mkPerRepoServerState''
 mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
 	reqv <- liftIO newEmptyTMVarIO
-	relv <- liftIO newEmptyTMVarIO
+	activev <- liftIO $ newTMVarIO (0 :: Int)
+	let active = ActivityIndicator
+		{ activityStart = atomically $
+			putTMVar activev . succ =<< takeTMVar activev
+		, activityEnd = atomically $
+			putTMVar activev . pred =<< takeTMVar activev
+		}
 	endv <- liftIO newEmptyTMVarIO
 	asyncservicer <- liftIO $ async $
-		servicer reqv relv endv
+		servicer reqv active endv
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
 	branchchanges <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
-		branchCommitter branchchanges annexstate annexread endv (workerlimitOpt opts) workerpool
+		branchCommitter branchchanges endv
+			(handlerequestannex annexstate annexread active)
 	let endit = do
+		-- Stop processing connection requests.
 		atomically $ putTMVar endv ()
 		wait asyncservicer
 		wait asynccommitter
+		-- TODO stop all proxy connections
+		-- Wait for any active connections and annex actions
+		-- to finish
+		atomically $ do
+			n <- takeTMVar activev
+			when (n > 0) $ do
+				putTMVar activev n
+				retry
+
+		-- Quiesce all Annex workers.
 		quiesceAllIdleAnnexWorkers workerpool
+		-- TODO quiesce proxy runners
 		ast <- atomically $ readTMVar annexstate
 		Annex.eval (ast, annexread) $
 			quiesce True
 	return $ PerRepoServerState 
 		{ acquireP2PConnection = acquireconn reqv annexstate annexread
 		, annexWorkerPool = workerpool
-		, annexState = annexstate
-		, annexRead = annexread
 		, getServerMode = getservermodeOpt opts
 		, openLocks = openlocksOpt opts
 		, lockedFilesQSem = lockedfilesqsemOpt opts
 		, branchChangesInProgress = branchchanges
 		, perRepoServerStateShutdown = endit
+		, handleRequestAnnex = handlerequestannex annexstate annexread active
 		}
   where
 	acquireconn reqv annexstate annexread runnertype connparams = do
@@ -356,37 +374,56 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		() <- atomically $ takeTMVar ready
 		atomically $ takeTMVar respvar
 
-	servicer reqv relv endv = do
+	servicer reqv active endv = do
 		reqrel <- liftIO $
 			atomically $ 
 				(Right <$> takeTMVar reqv)
 					`orElse` 
-				(Left . Right <$> takeTMVar relv)
-					`orElse` 
-				(Left . Left <$> readTMVar endv)
+				(Left <$> readTMVar endv)
 		case reqrel of
 			Right (runnertype, annexstate, annexread, connparams, ready, respvar) -> do
-				servicereq runnertype annexstate annexread relv connparams ready
+				servicereq runnertype annexstate annexread active connparams ready
 					>>= atomically . putTMVar respvar
-				servicer reqv relv endv
-			Left (Right releaseconn) -> do
-				void $ tryNonAsync releaseconn
-				servicer reqv relv endv
-			Left (Left ()) -> return ()
+				servicer reqv active endv
+			Left () -> return ()
 	
-	servicereq runnertype annexstate annexread relv connparams ready
+	servicereq runnertype annexstate annexread active connparams ready
 		| connectionServerUUID connparams == repoUUID servedrepo =
-			localConnection relv connparams runner ready
+			localConnection active' connparams runner ready
 		| otherwise = do
 			proxykey <- mkProxyConnectionKey connparams
 				. Just <$> newUnique
 			atomically (getProxyConnectionPool (proxypoolOpt opts) proxykey) >>= \case
 				Just (proxykey', conn) -> do
 					proxyrunner <- getProxyRunner proxyrunnermap proxykey'
-					proxyConnection (proxyconnectionpoolsizeOpt opts) relv connparams proxyrunner (proxypoolOpt opts) proxyrunnermap conn ready
-				Nothing -> openProxyConnection (repoProxies servedrepo) proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey relv connparams ready
+					proxyConnection (proxyconnectionpoolsizeOpt opts) active' connparams proxyrunner (proxypoolOpt opts) proxyrunnermap conn ready
+				Nothing -> openProxyConnection (repoProxies servedrepo) proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey active' connparams ready
 	  where
-		runner = annexActionRunner runnertype (workerlimitOpt opts) workerpool annexstate annexread
+		(runner, active') = case runnertype of
+			WorkerPoolRunner ->
+				( inAnnexWorker (workerlimitOpt opts) workerpool
+				, active
+				)
+			RequestRunner ->
+				( handleRequestAnnex' annexstate annexread
+				, active
+				)
+			LockRunner ->
+				( handleRequestAnnex' annexstate annexread
+				, noactivityindication
+				)
+		noactivityindication = ActivityIndicator noop noop
+
+	handlerequestannex _ _ active WorkerPoolRunner a = 
+		bracket_ (activityStart active) (activityEnd active) $
+			inAnnexWorker (workerlimitOpt opts) workerpool a
+	handlerequestannex annexstate annexread active RequestRunner a =
+		bracket_ (activityStart active) (activityEnd active) $
+			handleRequestAnnex' annexstate annexread a
+	-- Locks persist even after perRepoServerStateShutdown, 
+	-- so do not indicate activity when running them.
+	handlerequestannex annexstate annexread _ LockRunner a = 
+		handleRequestAnnex' annexstate annexread a
 
 mkServerRunState :: ConnectionParams -> IO RunState
 mkServerRunState connparams = do
@@ -416,13 +453,10 @@ changesBranch mstv su a = liftIO (getPerRepoServerState mstv su) >>= \case
 
 branchCommitter
 	:: TMVar Bool
-	-> TMVar Annex.AnnexState
-	-> Annex.AnnexRead
 	-> TMVar ()
-	-> AnnexWorkerLimit
-	-> AnnexWorkerPool
+	-> (AnnexActionRunner -> Annex () -> IO (Either SomeException ()))
 	-> IO ()
-branchCommitter branchchangesinprogress annexstate annexread endv workerlimit workerpool = do
+branchCommitter branchchangesinprogress endv runner = do
 	idlev <- newEmptyTMVarIO
 	makingcommitv <- newTMVarIO ()
 	void $ async $ committer idlev makingcommitv
@@ -467,18 +501,7 @@ branchCommitter branchchangesinprogress annexstate annexread endv workerlimit wo
 				committer idlev makingcommitv
 			Left () -> return ()
 
-	runcommit =
-		-- Use a warmed up AnnexWorker to do the commit when possible.
-		-- But, if the server is too busy, the commit still needs
-		-- to happen promptly. So avoid blocking and fall back
-		-- to running the commit using the RequestRunner Annex
-		-- state. Which then needs to be quiesced, which makes
-		-- it less efficient.
-		inAnnexWorkerNonBlocking workerlimit workerpool commit >>= \case
-			Just _ -> return ()
-			Nothing -> void $ handleRequestAnnex' annexstate annexread $ do
-				commit
-				quiesceRequestAnnex workerlimit
+	runcommit = void $ runner RequestRunner commit
 	
 	commit = Annex.Branch.commit =<< Annex.Branch.commitMessage
 

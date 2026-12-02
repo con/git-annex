@@ -5,6 +5,8 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
+{-# LANGUAGE RankNTypes #-}
+
 module P2P.Http.Types.Internal where
 
 import Annex.Common
@@ -47,13 +49,12 @@ servedRepoUUIDs r = repoUUID r
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
 	, annexWorkerPool :: AnnexWorkerPool
-	, annexState :: TMVar Annex.AnnexState
-	, annexRead :: Annex.AnnexRead
 	, getServerMode :: GetServerMode
 	, openLocks :: TMVar (M.Map LockID Locker)
 	, lockedFilesQSem :: LockedFilesQSem
 	, branchChangesInProgress :: TMVar Bool
 	, perRepoServerStateShutdown :: IO ()
+	, handleRequestAnnex :: forall a. AnnexActionRunner -> Annex a -> IO (Either SomeException a)
 	}
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
@@ -123,13 +124,24 @@ data Locker = Locker
 
 data AnnexActionRunner
 	-- Number of concurrent Annex actions is bounded by the size of the 
-	-- worker pool
+	-- worker pool, and the PerRepoServerState cannot shut down while
+	-- the action is running.
 	= WorkerPoolRunner
-	-- When using this, must enforce bounds first
+	-- When using this, must enforce bounds first. Typically used in
+	-- conjunction with a WorkerPoolRunner.
 	| RequestRunner
+	-- Used for locking, which enforces its own bounds.
+	-- This allows the  PerRepoServerState to shut down while 
+	-- an Annex action is still running.
+	| LockRunner
 
 -- | Each call makes a new AnnexWorker state.
 type AnnexWorkerMaker = IO AnnexWorker
+
+data ActivityIndicator = ActivityIndicator
+	{ activityStart :: IO ()
+	, activityEnd :: IO ()
+	}
 
 type ProxyRunnerMap = TMVar (AnnexWorkerMaker, M.Map ProxyConnectionKey ProxyRunner)
 

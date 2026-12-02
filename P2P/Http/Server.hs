@@ -27,7 +27,6 @@ import P2P.Http.Types
 import P2P.Http.Types.Internal
 import P2P.Http.State
 import P2P.Http.Locker
-import P2P.Http.Workers
 import P2P.Protocol hiding (Offset, Bypass, auth)
 import qualified P2P.Protocol
 import P2P.IO
@@ -129,7 +128,7 @@ serveGet mst su apiver (B64Key k) cu bypass baf startat sec auth = do
 	endv <- liftIO newEmptyTMVarIO
 	validityv <- liftIO newEmptyTMVarIO
 	finalv <- liftIO newEmptyTMVarIO
-	annexworker <- liftIO $ async $ handleRequestAnnex st $ do
+	annexworker <- liftIO $ async $ handleRequestAnnex st RequestRunner $ do
 		let storer _offset len = sendContentWith $ \bs -> liftIO $ do
 			atomically $ putTMVar bsv (len, bs)
 			atomically $ takeTMVar endv
@@ -411,7 +410,7 @@ servePutAction
 	-> Maybe B64FilePath
 	-> (P2P.Protocol.Offset -> Proto (Maybe [UUID]))
 	-> IO (Either SomeException (Either ProtoFailure (Maybe [UUID])))
-servePutAction (conn, st) (B64Key k) baf a = handleRequestAnnex st $
+servePutAction (conn, st) (B64Key k) baf a = handleRequestAnnex st RequestRunner $
 	enteringStage (TransferStage Download) $
 		runFullProto (clientRunState conn) remoteList (clientP2PConnection conn) $
 			put' k af a
@@ -490,9 +489,7 @@ serveLockContent mst su apiver (B64Key k) cu bypass sec auth =
 			)
   where
 	go st mode = do
-		-- Uses RequestRunner to avoid using a worker
-		-- pool slot for a potentially long-running lock.
-		(conn, st') <- getP2PConnection' apiver RequestRunner cu su bypass id st mode
+		(conn, st') <- getP2PConnection' apiver LockRunner cu su bypass id st mode
 		liftIO $ mkLocker (lock conn st') (unlock conn st') >>= \case
 			Just (locker, lockid) -> do
 				liftIO $ storeLock lockid locker st
@@ -506,7 +503,7 @@ serveLockContent mst su apiver (B64Key k) cu bypass sec auth =
 		unlockv <- newEmptyTMVarIO
 		-- A thread takes the lock, and keeps running
 		-- until unlock in order to keep the lock held.
-		lockthread <- async $ handleRequestAnnex st $ do
+		lockthread <- async $ handleRequestAnnex st LockRunner $ do
 			lockres <- runFullProto (clientRunState conn) remoteList (clientP2PConnection conn) $ do
 				net $ sendMessage (LOCKCONTENT k)
 				checkSuccess
