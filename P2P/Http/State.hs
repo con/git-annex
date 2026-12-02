@@ -240,7 +240,7 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, lockedfilesqsemOpt :: LockedFilesQSem
 	, openlocksOpt :: TMVar (M.Map LockID Locker)
 	, proxypoolOpt :: TMVar ProxyConnectionPool
-	, workerlimitOpt :: AnnexWorkerLimit
+	, jobscounterOpt :: JobsCounter
 	, updateReposOpt :: UpdateRepos
 	}
 
@@ -294,20 +294,15 @@ mkPerRepoServerState'
 	-> ServedRepo
 	-> Annex (Maybe PerRepoServerState)
 mkPerRepoServerState' opts servedrepo = do
-	r <- Annex.gitRepo
-	let workerlimit = setAnnexWorkerLimitName (Git.repoDescribe r)
-		(workerlimitOpt opts)
-	let opts' = opts { workerlimitOpt = workerlimit }
 	Annex.setOutput QuietOutput
 	u <- getUUID
 	if u == NoUUID
 		then return Nothing
 		else Just
 			<$> withAnnexWorkerPool
-				(workerpoolsizeOpt opts')
-				(cpusOpt opts')
-				workerlimit
-				(mkPerRepoServerState'' opts' servedrepo)
+				(workerpoolsizeOpt opts)
+				(cpusOpt opts)
+				(mkPerRepoServerState'' opts servedrepo)
 
 mkPerRepoServerState''
 	:: PerRepoServerStateOpts
@@ -341,14 +336,13 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		wait asynccommitter
 		-- TODO stop all proxy connections
 		-- Wait for any active connections and annex actions
-		-- to finish
+		-- to finish.
 		atomically $ do
 			n <- takeTMVar activev
 			when (n > 0) $ do
 				putTMVar activev n
 				retry
 
-		-- Quiesce all Annex workers.
 		quiesceAllIdleAnnexWorkers workerpool
 		-- TODO quiesce proxy runners
 		ast <- atomically $ readTMVar annexstate
@@ -399,7 +393,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	  where
 		(runner, active') = case runnertype of
 			WorkerPoolRunner ->
-				( inAnnexWorker (workerlimitOpt opts) workerpool
+				( inAnnexWorker (jobscounterOpt opts) workerpool
 				, active
 				)
 			RequestRunner ->
@@ -414,7 +408,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 
 	handlerequestannex _ _ active WorkerPoolRunner a = 
 		bracket_ (activityStart active) (activityEnd active) $
-			inAnnexWorker (workerlimitOpt opts) workerpool a
+			inAnnexWorker (jobscounterOpt opts) workerpool a
 	handlerequestannex annexstate annexread active RequestRunner a =
 		bracket_ (activityStart active) (activityEnd active) $
 			handleRequestAnnex' annexstate annexread a

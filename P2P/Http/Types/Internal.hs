@@ -59,7 +59,7 @@ data PerRepoServerState = PerRepoServerState
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
 
-type AnnexWorkerPool = TMVar (WorkerPool (AnnexWorker, Unique))
+type AnnexWorkerPool = TMVar (WorkerPool AnnexWorker)
 
 type GetServerMode = IsSecure -> Maybe Auth -> ServerMode
 
@@ -135,13 +135,13 @@ data AnnexActionRunner
 	-- an Annex action is still running.
 	| LockRunner
 
--- | Each call makes a new AnnexWorker state.
-type AnnexWorkerMaker = IO AnnexWorker
-
 data ActivityIndicator = ActivityIndicator
 	{ activityStart :: IO ()
 	, activityEnd :: IO ()
 	}
+
+-- | Each call makes a new independent AnnexWorker state.
+type AnnexWorkerMaker = IO AnnexWorker
 
 type ProxyRunnerMap = TMVar (AnnexWorkerMaker, M.Map ProxyConnectionKey ProxyRunner)
 

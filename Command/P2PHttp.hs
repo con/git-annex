@@ -159,9 +159,8 @@ startAnnex o
 			jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
 			debugenabled <- Annex.getRead Annex.debugenabled
 			debugselector <- Annex.getRead Annex.debugselector
-			let workerlimit = SingleRepoWorkerLimit jobscounter
 			opts <- liftIO $ mkPerRepoServerStateOpts
-				workerlimit noUpdateRepos
+				jobscounter noUpdateRepos
 				debugenabled debugselector o
 			repo <- Annex.gitRepo
 			st <- liftIO $ mkP2PHttpServerState opts
@@ -183,9 +182,8 @@ startIO o
 				NoDebugSelector -> False
 				DebugSelector _ -> True
 			jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
-			workerlimit <- mkAnnexWorkerLimit jobscounter
 			opts <- mkPerRepoServerStateOpts
-				workerlimit (updateReposDirs o)
+				jobscounter (updateReposDirs o)
 				debugenabled debugselector o
 			repos <- findRepos o
 			mkP2PHttpServerState opts repos		
@@ -339,13 +337,13 @@ findRepos o = do
 				)
 
 mkPerRepoServerStateOpts
-	:: AnnexWorkerLimit
+	:: JobsCounter
 	-> UpdateRepos
 	-> Bool
 	-> DebugSelector
 	-> Options
 	-> IO PerRepoServerStateOpts
-mkPerRepoServerStateOpts workerlimit updaterepos debugenabled debugselector o = do
+mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = do
 	authenv <- getAuthEnv
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	openlocks <- liftIO $ newTMVarIO mempty
@@ -366,7 +364,7 @@ mkPerRepoServerStateOpts workerlimit updaterepos debugenabled debugselector o = 
 		, lockedfilesqsemOpt = lockedfilesqsem
 		, openlocksOpt = openlocks
 		, proxypoolOpt = proxypool
-		, workerlimitOpt = workerlimit
+		, jobscounterOpt = jobscounter
 		, updateReposOpt = updaterepos
 		}
 
