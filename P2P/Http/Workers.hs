@@ -34,9 +34,7 @@ import GHC.Conc
 serverStages :: UsedStages
 serverStages = transferStages
 
--- quiesceAnnexWorker calls stopCoProcesses, which stops helper processes
--- that are in resource pools set up by dupState and shared with other
--- AnnexWorkers. So this must not use dupState.
+-- This must not use dupState.
 mkAnnexWorkerMaker :: Git.Repo -> IO AnnexWorkerMaker
 mkAnnexWorkerMaker r = do
 	maker <- Annex.newMaker r
@@ -62,10 +60,9 @@ withAnnexWorkerPool
 	:: WorkerPoolSize
 	-> Maybe Cpus
 	-> AnnexWorkerLimit
-	-> AnnexWorkerMaker
 	-> (AnnexWorkerPool -> ProxyRunnerMap -> Annex a)
 	-> Annex a
-withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit maker a = do
+withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit a = do
 	maybe noop setCpus cpus
 	maybe noop (setConcurrency . ConcurrencyCmdLine) (Just workerpoolsize)
 	startConcurrency' serverStages $ \nworkers ->
@@ -73,16 +70,12 @@ withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit maker a = d
 			Just wpv -> go wpv nworkers
 			Nothing -> error "internal"
   where
-	stages = transferStages
-	go wpv nworkers = case workerlimit of
-		SingleRepoWorkerLimit {} -> use $ atomically $ readTMVar wpv
-		WorkerLimit {} -> do
-			liftIO $ setAnnexWorkerLimit workerlimit nworkers
-			use (allocateWorkerPoolM maker nworkers stages)
-				`finally` quiesce True
-	use mkp = do
-		tp <- liftIO $ taggedWorkerPool =<< mkp
+	go wpv nworkers = do
+		liftIO $ setAnnexWorkerLimit workerlimit nworkers
+		tp <- liftIO $ taggedWorkerPool
+			=<< atomically (readTMVar wpv)
 		awp <- liftIO $ newTMVarIO tp
+		maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
 		proxyrunnermap <- liftIO $ newTMVarIO (maker, mempty)
 		a awp proxyrunnermap
 
@@ -258,7 +251,8 @@ quiesceAnnexWorker workerlimit (workerid, workerstrd) = do
 	-- This discards the changed state, so the only things it can
 	-- safely do are those that do not alter state.
 	res <- tryNonAsync $ Annex.eval workerstrd $
-		quiesce True 
+		-- quiesce True 
+		return ()
 	case res of
 		Left ex -> debug "P2P.Http" $ "Quiesceing worker "
 			++ describeAnnexWorker workerlimit workerid

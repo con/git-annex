@@ -298,7 +298,6 @@ mkPerRepoServerState' opts servedrepo = do
 	let workerlimit = setAnnexWorkerLimitName (Git.repoDescribe r)
 		(workerlimitOpt opts)
 	let opts' = opts { workerlimitOpt = workerlimit }
-	maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
 	Annex.setOutput QuietOutput
 	u <- getUUID
 	if u == NoUUID
@@ -308,7 +307,6 @@ mkPerRepoServerState' opts servedrepo = do
 				(workerpoolsizeOpt opts')
 				(cpusOpt opts')
 				workerlimit
-				maker
 				(mkPerRepoServerState'' opts' servedrepo)
 
 mkPerRepoServerState''
