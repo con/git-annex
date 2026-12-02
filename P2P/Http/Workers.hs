@@ -75,7 +75,7 @@ withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus workerlimit maker a = d
   where
 	stages = transferStages
 	go wpv nworkers = case workerlimit of
-		NoWorkerLimit {} -> use $ atomically $ readTMVar wpv
+		SingleRepoWorkerLimit {} -> use $ atomically $ readTMVar wpv
 		WorkerLimit {} -> do
 			liftIO $ setAnnexWorkerLimit workerlimit nworkers
 			use (allocateWorkerPoolM maker nworkers stages)
@@ -146,7 +146,7 @@ runJob :: JobsCounter -> IO a -> IO a
 runJob (JobsCounter qsem) = bracket_ (waitQSem qsem) (signalQSem qsem)
 
 data AnnexWorkerLimit
-	= NoWorkerLimit JobsCounter
+	= SingleRepoWorkerLimit JobsCounter
 	| WorkerLimit 
 		{ workerLimit :: TMVar (Int, WarmWorkers)
 		, workerLimitName :: Maybe String
@@ -154,7 +154,7 @@ data AnnexWorkerLimit
 		}
 
 getJobsCounter :: AnnexWorkerLimit -> JobsCounter
-getJobsCounter (NoWorkerLimit c) = c
+getJobsCounter (SingleRepoWorkerLimit c) = c
 getJobsCounter (WorkerLimit { jobsCounter = c}) = c
 
 -- Workers that are not in use, but that have been warmed up: They have
@@ -177,7 +177,7 @@ setAnnexWorkerLimit WorkerLimit { workerLimit = v } nworkers =
 	atomically $ do
 		(_, lru) <- takeTMVar v
 		putTMVar v (nworkers, lru)
-setAnnexWorkerLimit (NoWorkerLimit {}) _ = noop
+setAnnexWorkerLimit (SingleRepoWorkerLimit {}) _ = noop
 
 describeAnnexWorker :: AnnexWorkerLimit -> Unique -> String
 describeAnnexWorker (WorkerLimit { workerLimitName = Just name }) workerid =
@@ -218,7 +218,7 @@ allocateAnnexWorkerSTM
 	:: AnnexWorkerLimit
 	-> STM ((AnnexWorker, Unique), WorkerStage)
 	-> STM (Either (Unique, AnnexWorker) ((AnnexWorker, Unique), WorkerStage))
-allocateAnnexWorkerSTM (NoWorkerLimit {}) a = Right <$> a
+allocateAnnexWorkerSTM (SingleRepoWorkerLimit {}) a = Right <$> a
 allocateAnnexWorkerSTM (WorkerLimit { workerLimit = v }) a = do
 	(n, warm) <- takeTMVar v
 	if n < 1
@@ -257,12 +257,12 @@ postQueusceAnnexWorker (WorkerLimit { workerLimit = v }) a = do
 	res@((_, workerid), _) <- a
 	putTMVar v (n, removeLRU warm workerid)
 	return res
-postQueusceAnnexWorker (NoWorkerLimit {}) a = a
+postQueusceAnnexWorker (SingleRepoWorkerLimit {}) a = a
 
 -- Called after allocateAnnexWorker has allocated a worker,
 -- and it is done being used.
 deallocateAnnexWorker :: AnnexWorkerLimit -> AnnexWorker -> Unique -> STM ()
-deallocateAnnexWorker (NoWorkerLimit {}) _ _ = noop
+deallocateAnnexWorker (SingleRepoWorkerLimit {}) _ _ = noop
 deallocateAnnexWorker (WorkerLimit { workerLimit = v }) worker workerid = do
 	(n, warm) <- takeTMVar v
 	let warm' = addLRU warm workerid worker
@@ -299,10 +299,10 @@ quiesceAllIdleAnnexWorkers workerpool = do
 -- Quiesce it here to avoid one such Annex state per served repository
 -- remaining warmed up.
 --
--- With NoWorkerLimit, there is no need to quiesce here, because there
--- is only one such Annex state.
+-- With SingleRepoWorkerLimit, there is no need to quiesce here,
+-- it's best to keep everything warmed up when serving a single repo.
 quiesceRequestAnnex :: AnnexWorkerLimit -> Annex ()
-quiesceRequestAnnex (NoWorkerLimit {}) = noop
+quiesceRequestAnnex (SingleRepoWorkerLimit {}) = noop
 quiesceRequestAnnex (WorkerLimit {}) = quiesce True
 
 handleRequestAnnex :: PerRepoServerState -> Annex a -> IO (Either SomeException a)

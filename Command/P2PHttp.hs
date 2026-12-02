@@ -159,7 +159,7 @@ startAnnex o
 			jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
 			debugenabled <- Annex.getRead Annex.debugenabled
 			debugselector <- Annex.getRead Annex.debugselector
-			let workerlimit = NoWorkerLimit jobscounter
+			let workerlimit = SingleRepoWorkerLimit jobscounter
 			opts <- liftIO $ mkPerRepoServerStateOpts
 				workerlimit noUpdateRepos
 				debugenabled debugselector o
