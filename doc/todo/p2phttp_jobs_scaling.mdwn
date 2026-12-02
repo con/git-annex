@@ -64,18 +64,25 @@ A plan to fix this:
   probably leak resources. It should be ok to just shut down all proxies
   for a repo when freeing its state. TODO
 
-* When --jobs is more than --workerpool, the worker pool can be constantly
-  nearly depleted. That makes every new allocateAnnexWorker quiesce the
-  least recently used one. So commitDb gets run all the time, which is
-  not good for load. And can cause: 
-  "commitDb failed: SQLite3 returned ErrorBusy". It would be better
-  to detect this, and avoid quiescing all the time.
-
 ----
 
 Work underway in `p2phttp_jobs_scaling` branch. --[[Joey]]
 
-> Update: At this point, I have addressed all of the above except for
-> proxies. It still needs to be tested.
+Update: At this point, I have addressed all of the above except for
+proxies. It still needs to be tested fully.
+
+Known problems:
+
+* When --activeconnections is low and activity is high, there is a race
+  that leads to "internal server error".
+
+  getPerRepoServerState can return a PerRepoServerState and then it gets
+  shutdown before the request calls acquireP2PConnection or handleRequestAnnex.
+  
+  For this to happen, the server has to be under so much load that the state,
+  having been put to the front of the LRU cache by getPerRepoServerState, becomes
+  the oldest thing in the LRU cache before the request handler gets a chance to
+  run at all. So --activeconnections=1 is a good way to see it, but with more
+  load, it could happen with more active connections.
 
 [[!tag projects/INM7]]
