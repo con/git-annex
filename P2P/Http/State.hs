@@ -458,7 +458,8 @@ branchCommitter branchchangesinprogress annexstate annexread endv workerlimit wo
 				threadDelaySeconds (SecondsDelay 1)
 				stillidle <- atomically $ do
 					isidle <- isJust <$> tryTakeTMVar idlev
-					takeTMVar makingcommitv
+					when isidle $
+						takeTMVar makingcommitv
 					return isidle
 				when stillidle $ do
 					runcommit
