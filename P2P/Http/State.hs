@@ -487,7 +487,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		-- TODO quiesce proxy runners
 
 		ast <- atomically $ readTMVar annexstate
-		tryNonAsync $ Annex.eval (ast, annexread) $
+		void $ tryNonAsync $ Annex.eval (ast, annexread) $
 			quiesce False
 
 mkServerRunState :: ConnectionParams -> IO RunState
