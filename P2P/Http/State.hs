@@ -206,10 +206,17 @@ getPerRepoServerState mstv su = go update
 			return oldsts
 		forM_ oldsts $ \(oldst, oldr) -> do
 			debug "P2P.Http" $ concat
-				[ "Updating repository "
+				[ "Rescan found a change to repository "
 				, fromOsPath (repoPath oldr)
 				]
-			perRepoServerStateShutdown oldst
+			-- If a changed repo is still in use, avoid
+			-- blocking waiting for shutdown. This does mean
+			-- that more than maxActiveRepos can be active,
+			-- but only when a repostory changed or was
+			-- deleted -- which is unlikely to happen to
+			-- large numbers of repositories at once.
+			void $ async $
+				perRepoServerStateShutdown oldst
 
 	applychanges [] m s = (m, s)
 	applychanges (AddedRepo u' p:cs) m s = 
