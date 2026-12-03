@@ -462,12 +462,10 @@ mkClientRunState connparams = do
 -- in a timely fashion, so that eg, soon after one client has sent a file,
 -- another client can pull the branch and see that the file is present in
 -- the server.
-changesBranch :: TMVar P2PHttpServerState -> B64UUID ServerSide -> Handler t -> Handler t
-changesBranch mstv su a = liftIO (getPerRepoServerState mstv su) >>= \case
-	Just st -> bracket_ (send st True) (send st False) a
-	Nothing -> a
+changesBranch :: PerRepoServerState -> Handler t -> Handler t
+changesBranch st = bracket_ (send True) (send False)
   where
-	send st b = liftIO $ atomically $ 
+	send b = liftIO $ atomically $ 
 		putTMVar (branchChangesInProgress st) b
 
 branchCommitter

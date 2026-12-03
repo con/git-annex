@@ -265,10 +265,9 @@ serveRemove
 	-> Maybe Auth
 	-> Handler t
 serveRemove mst resultmangle su apiver (B64Key k) cu bypass sec auth = 
-	changesBranch mst su $
-		withPerRepoServerState mst su sec auth RemoveAction go
+	withPerRepoServerState mst su sec auth RemoveAction go
   where
-	go st mode = do
+	go st mode = changesBranch st $ do
 		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
 			\conn -> liftIO $ proxyClientNetProto conn $
 				remove Nothing k
@@ -291,10 +290,9 @@ serveRemoveBefore
 	-> Maybe Auth
 	-> Handler RemoveResultPlus
 serveRemoveBefore mst su apiver (B64Key k) cu bypass (Timestamp ts) sec auth =
-	changesBranch mst su $
-		withPerRepoServerState mst su sec auth RemoveAction go
+	withPerRepoServerState mst su sec auth RemoveAction go
   where
-	go st mode = do
+	go st mode = changesBranch st $ do
 		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
 			\conn -> liftIO $ proxyClientNetProto conn $
 				removeBeforeRemoteEndTime ts k
@@ -344,10 +342,9 @@ servePut
 	-> Maybe Auth
 	-> Handler t
 servePut mst resultmangle su apiver (Just True) _ k cu bypass baf _ _ sec auth =
-	changesBranch mst su $
-		withPerRepoServerState mst su sec auth WriteAction go
+	withPerRepoServerState mst su sec auth WriteAction go
   where
-	go st mode = do
+	go st mode = changesBranch st $ do
 		res <- withP2PConnection' apiver WorkerPoolRunner cu su bypass nowait st mode
 			(liftIO . protoaction st)
 		servePutResult resultmangle res
@@ -357,10 +354,9 @@ servePut mst resultmangle su apiver (Just True) _ k cu bypass baf _ _ sec auth =
 		net $ sendMessage DATA_PRESENT
 		checkSuccessPlus
 servePut mst resultmangle su apiver _datapresent (DataLength len) k cu bypass baf moffset stream sec auth =
-	changesBranch mst su $
-		withPerRepoServerState mst su sec auth WriteAction go
+	withPerRepoServerState mst su sec auth WriteAction go
   where
-	go st mode = do
+	go st mode = changesBranch st $ do
 		validityv <- liftIO newEmptyTMVarIO
 		let validitycheck = local $ runValidityCheck $
 			liftIO $ atomically $ readTMVar validityv
