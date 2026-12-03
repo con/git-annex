@@ -346,7 +346,11 @@ mkPerRepoServerState''
 	-> Annex PerRepoServerState
 mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
+	annexstate <- liftIO . newTMVarIO =<< dupState
+	annexread <- Annex.getRead id
+
 	reqv <- liftIO newEmptyTMVarIO
+	endv <- liftIO newEmptyTMVarIO
 	activev <- liftIO $ newTMVarIO (0 :: Int)
 	let active = ActivityIndicator
 		{ activityStart = atomically $
@@ -354,34 +358,15 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		, activityEnd = atomically $
 			putTMVar activev . pred =<< takeTMVar activev
 		}
-	endv <- liftIO newEmptyTMVarIO
+	
 	asyncservicer <- liftIO $ async $
 		servicer reqv active endv
-	annexstate <- liftIO . newTMVarIO =<< dupState
-	annexread <- Annex.getRead id
+
 	branchchanges <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
 		branchCommitter branchchanges endv
 			(handlerequestannex annexstate annexread active)
-	let endit = do
-		atomically $ do
-			-- Wait for any active connections and annex actions
-			-- to finish.
-			n <- takeTMVar activev
-			when (n > 0) $ do
-				putTMVar activev n
-				retry
-			-- Stop processing connection requests.
-			atomically $ putTMVar endv ()
-		wait asyncservicer
-		wait asynccommitter
-		-- TODO stop all proxy connections
-
-		quiesceAllIdleAnnexWorkers workerpool
-		-- TODO quiesce proxy runners
-		ast <- atomically $ readTMVar annexstate
-		Annex.eval (ast, annexread) $
-			quiesce True
+	
 	return $ PerRepoServerState 
 		{ acquireP2PConnection = acquireconn reqv annexstate annexread
 		, annexWorkerPool = workerpool
@@ -389,7 +374,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		, openLocks = openlocksOpt opts
 		, lockedFilesQSem = lockedfilesqsemOpt opts
 		, branchChangesInProgress = branchchanges
-		, perRepoServerStateShutdown = endit
+		, perRepoServerStateShutdown = endit activev endv asyncservicer asynccommitter annexstate annexread
 		, handleRequestAnnex = handlerequestannex annexstate annexread active
 		}
   where
@@ -450,6 +435,33 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	-- so do not indicate activity when running them.
 	handlerequestannex annexstate annexread _ LockRunner a = 
 		handleRequestAnnex' annexstate annexread a
+	
+	waitinactive activev = do
+		n <- takeTMVar activev
+		when (n > 0) $ do
+			putTMVar activev n
+			retry
+
+	endit activev endv asyncservicer asynccommitter annexstate annexread = do
+		-- TODO arrange for proxy runners to shut down
+		-- once their connections are done, rather than being
+		-- stored in the pool which would keep them active.
+		-- (Or, make proxy connections not keep this state active?)
+		
+		atomically $ do
+			-- Wait for all activity to finish.
+			waitinactive activev
+			-- Stop processing connection requests.
+			putTMVar endv ()
+		
+		void $ wait asyncservicer
+		void $ wait asynccommitter
+		
+		quiesceAllIdleAnnexWorkers workerpool
+		-- TODO quiesce proxy runners
+		ast <- atomically $ readTMVar annexstate
+		Annex.eval (ast, annexread) $
+			quiesce True
 
 mkServerRunState :: ConnectionParams -> IO RunState
 mkServerRunState connparams = do
