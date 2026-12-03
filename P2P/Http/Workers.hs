@@ -22,6 +22,7 @@ import Annex.Action
 import Types.Concurrency
 import CmdLine.Action (startConcurrency)
 import qualified Git
+import Utility.Debug
 
 import Control.Concurrent.Async
 import Control.Concurrent.STM
@@ -33,15 +34,19 @@ serverStages :: UsedStages
 serverStages = transferStages
 
 -- This must not use dupState.
-mkAnnexWorkerMaker :: Git.Repo -> IO AnnexWorkerMaker
-mkAnnexWorkerMaker r = do
+mkAnnexWorkerMaker :: Bool -> DebugSelector -> Git.Repo -> IO AnnexWorkerMaker
+mkAnnexWorkerMaker debugenabled debugselector r = do
 	maker <- Annex.newMaker r
 	return $ do
-		strd <- maker
-		((), strd') <- Annex.run strd $ do
+		(st, rd) <- maker
+		let rd' = rd 
+			{ Annex.debugenabled = debugenabled
+			, Annex.debugselector = debugselector
+			}
+		((), strd) <- Annex.run (st, rd') $ do
 			setConcurrency $ ConcurrencyCmdLine $ Concurrent 1
 			startConcurrency serverStages noop
-		return strd'
+		return strd
 
 newtype WorkerPoolSize = WorkerPoolSize Concurrency
 
@@ -57,9 +62,11 @@ mkWorkerPoolSize workerpoolsize jobs = WorkerPoolSize $
 withAnnexWorkerPool
 	:: WorkerPoolSize
 	-> Maybe Cpus
+	-> Bool
+	-> DebugSelector
 	-> (AnnexWorkerPool -> ProxyRunnerMap -> Annex a)
 	-> Annex a
-withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus a = do
+withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus debugenabled debugselector a = do
 	maybe noop setCpus cpus
 	maybe noop (setConcurrency . ConcurrencyCmdLine) (Just workerpoolsize)
 	startConcurrency serverStages $
@@ -70,7 +77,9 @@ withAnnexWorkerPool (WorkerPoolSize workerpoolsize) cpus a = do
 	go wpv = do
 		p <- liftIO $ atomically $ readTMVar wpv
 		awp <- liftIO $ newTMVarIO p
-		maker <- liftIO . mkAnnexWorkerMaker =<< Annex.gitRepo
+		maker <- liftIO 
+			. mkAnnexWorkerMaker debugenabled debugselector
+			=<< Annex.gitRepo
 		proxyrunnermap <- liftIO $ newTMVarIO (maker, mempty)
 		a awp proxyrunnermap
 

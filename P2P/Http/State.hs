@@ -357,6 +357,8 @@ mkPerRepoServerState' opts servedrepo = do
 			<$> withAnnexWorkerPool
 				(workerpoolsizeOpt opts)
 				(cpusOpt opts)
+				(debugenabledOpt opts)
+				(debugselectorOpt opts)
 				(mkPerRepoServerState'' opts servedrepo)
 
 mkPerRepoServerState''
@@ -424,13 +426,26 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		| connectionServerUUID connparams == repoUUID servedrepo =
 			localConnection active' connparams runner ready
 		| otherwise = do
-			proxykey <- mkProxyConnectionKey connparams
+			proxykey <- mkProxyConnectionKey (repoUUID servedrepo) connparams
 				. Just <$> newUnique
 			atomically (getProxyConnectionPool (proxypoolOpt opts) proxykey) >>= \case
 				Just (proxykey', conn) -> do
-					proxyrunner <- getProxyRunner proxyrunnermap proxykey'
-					proxyConnection (proxyconnectionpoolsizeOpt opts) active' connparams proxyrunner (proxypoolOpt opts) proxyrunnermap conn ready
-				Nothing -> openProxyConnection (repoProxies servedrepo) proxyrunnermap (proxypoolOpt opts) (proxyconnectionpoolsizeOpt opts) (clusterconcurrencyOpt opts) proxykey active' connparams ready
+					proxyrunner <- getProxyRunner
+						proxyrunnermap proxykey'
+					proxyConnection
+						(proxyconnectionpoolsizeOpt opts)
+						active' connparams proxyrunner
+						(proxypoolOpt opts)
+						proxyrunnermap
+						conn ready
+				Nothing -> openProxyConnection
+						(repoProxies servedrepo)
+						proxyrunnermap
+						(proxypoolOpt opts)
+						(proxyconnectionpoolsizeOpt opts)
+						(clusterconcurrencyOpt opts)
+						proxykey active'
+						connparams ready
 	  where
 		(runner, active') = case runnertype of
 			WorkerPoolRunner ->
@@ -469,11 +484,6 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 			retry
 
 	endit activev endv asyncservicer asynccommitter annexstate annexread = do
-		-- TODO arrange for proxy runners to shut down
-		-- once their connections are done, rather than being
-		-- stored in the pool which would keep them active.
-		-- (Or, make proxy connections not keep this state active?)
-		
 		atomically $ do
 			-- Wait for all activity to finish.
 			waitinactive activev
@@ -483,8 +493,9 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		void $ wait asyncservicer
 		void $ wait asynccommitter
 	
+		stopIdleProxyConnectionsFor (repoUUID servedrepo)
+			(proxypoolOpt opts) proxyrunnermap
 		quiesceAllIdleAnnexWorkers workerpool
-		-- TODO quiesce proxy runners
 
 		ast <- atomically $ readTMVar annexstate
 		void $ tryNonAsync $ Annex.eval (ast, annexread) $

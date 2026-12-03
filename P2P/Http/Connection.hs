@@ -323,3 +323,33 @@ getProxyConnectionPool proxypool k = do
 	let (lru', res) = takeSimilarLRU lru k
 	putTMVar proxypool lru'
 	return res
+
+-- Removes matches from the pool and returns them.
+removeProxyConnectionPool
+	:: TMVar ProxyConnectionPool
+	-> (BaseProxyConnectionKey -> Bool)
+	-> IO [ProxyConnection]
+removeProxyConnectionPool proxypool match = atomically $ do
+	lru <- takeTMVar proxypool
+	let matches = fst $
+		M.partitionWithKey (const . match . fst) (mapFromLRU lru)
+	let !lru' = foldl' removeLRU lru (M.keys matches)
+	putTMVar proxypool lru'
+	return (M.elems matches)
+
+-- Stops idle proxy connections in the pool that are being served from
+-- the repository with the given UUID.
+stopIdleProxyConnectionsFor
+	:: UUID
+	-> TMVar ProxyConnectionPool
+	-> ProxyRunnerMap
+	-> IO ()
+stopIdleProxyConnectionsFor servingrepo proxypool proxyrunnermap = do
+	l <- removeProxyConnectionPool proxypool 
+		(\k -> proxyConnectionRepoUUID k == servingrepo)
+	mapM_ stop l
+  where
+	stop conn = tryNonAsync (closeProxyConnection proxyrunnermap conn) >>= \case
+		Right () -> return ()
+		Left ex -> debug "P2P.Http" $
+			"Unable to close a proxy connection: " ++ show ex

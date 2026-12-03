@@ -12,6 +12,7 @@ module Utility.LRU (
 	emptyLRU,
 	sizeLRU,
 	listLRU,
+	mapFromLRU,
 	addLRU,
 	takeLRU,
 	takeSimilarLRU,
@@ -67,6 +68,10 @@ listLRU lru = case lruFirst lru of
 				Just k' -> walk k'
 				Nothing -> []
 
+-- Note that the Map does not reflect the order of items in the LRU.
+mapFromLRU :: LRU k v -> M.Map k v
+mapFromLRU = M.map value . lruMap
+
 -- Removes a key from the LRU and returns its value.
 takeLRU :: Ord k => LRU k v -> k -> (LRU k v, Maybe v)
 takeLRU lru k = case M.lookup k (lruMap lru) of
@@ -96,7 +101,11 @@ takeLRUHelper lru k linkedval =
 
 -- Takes a similar key to the passed key, but with possibly a different
 -- Unique id.
-takeSimilarLRU :: Ord k => LRU (k, Maybe Unique) v -> (k, Maybe Unique) -> (LRU (k, Maybe Unique) v, Maybe ((k, Maybe Unique), v))
+takeSimilarLRU
+	:: Ord k
+	=> LRU (k, Maybe Unique) v
+	-> (k, Maybe Unique)
+	-> (LRU (k, Maybe Unique) v, Maybe ((k, Maybe Unique), v))
 takeSimilarLRU lru (basek, _) =
 	case M.lookupGE (basek, Nothing) (lruMap lru) of
 		Nothing -> (lru, Nothing)

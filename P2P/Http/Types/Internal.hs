@@ -156,22 +156,34 @@ mkProxyConnectionPool = newTMVarIO emptyLRU
 type ProxyConnectionPoolSize = Int
 
 -- A key that can be used to look up a ProxyConnection.
--- The Unique allows storing multiple otherwise identical ones in a LRU.
-type ProxyConnectionKey =
-	( (UUID, UUID, [UUID], P2P.ProtocolVersion)
-	, Maybe Unique
-	)
+data BaseProxyConnectionKey = BaseProxyConnectionKey
+	{ proxyConnectionRepoUUID :: UUID
+	-- ^ The repository that is serving the proxy connection.
+	, proxyConnectionUUID :: UUID
+	-- ^ The UUID that is being proxied.
+	, proxyConnectionClientUUID :: UUID
+	, proxyConnectionBypass :: [UUID]
+	, proxyProtocolVersion :: P2P.ProtocolVersion
+	}
+	deriving (Eq, Ord)
 
-mkProxyConnectionKey :: ConnectionParams -> Maybe Unique -> ProxyConnectionKey
-mkProxyConnectionKey connparams unique =
-	(
-		( connectionServerUUID connparams
-		, connectionClientUUID connparams
-		, connectionBypass connparams
-		, connectionProtocolVersion connparams
-		)
-	, unique
-	)
+-- The Unique allows storing multiple otherwise identical ones
+-- in a LRU. 
+--
+-- The order is important; this allows using Data.Map.lookupGE
+-- with a BaseProxyConnectionKey.
+type ProxyConnectionKey = (BaseProxyConnectionKey, Maybe Unique)
+
+mkProxyConnectionKey :: UUID -> ConnectionParams -> Maybe Unique -> ProxyConnectionKey
+mkProxyConnectionKey repouuid connparams unique = (k, unique)
+  where
+	k = BaseProxyConnectionKey
+		{ proxyConnectionRepoUUID = repouuid
+		, proxyConnectionUUID = connectionServerUUID connparams
+		, proxyConnectionClientUUID = connectionClientUUID connparams
+		, proxyConnectionBypass = connectionBypass connparams
+		, proxyProtocolVersion = connectionProtocolVersion connparams
+		}
 
 data ProxyConnection = ProxyConnection
 	{ proxyConnectionRemoteUUID :: UUID
