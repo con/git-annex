@@ -122,34 +122,35 @@ serveGet
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler (Headers '[DataLengthHeader] (S.SourceT IO B.ByteString))
-serveGet mst su apiver (B64Key k) cu bypass baf startat sec auth = do
-	(conn, st) <- getP2PConnection apiver WorkerPoolRunner mst cu su bypass sec auth ReadAction id
-	bsv <- liftIO newEmptyTMVarIO
-	endv <- liftIO newEmptyTMVarIO
-	validityv <- liftIO newEmptyTMVarIO
-	finalv <- liftIO newEmptyTMVarIO
-	annexworker <- liftIO $ async $ handleRequestAnnex st RequestRunner $ do
-		let storer _offset len = sendContentWith $ \bs -> liftIO $ do
-			atomically $ putTMVar bsv (len, bs)
-			atomically $ takeTMVar endv
-			signalFullyConsumedByteString $
-				connOhdl $ serverP2PConnection conn
-			return $ \v -> do
-				liftIO $ atomically $ putTMVar validityv v
-				return True
-		let noothermessages = const Nothing
-		enteringStage (TransferStage Upload) $
-			runFullProto (clientRunState conn) remoteList (clientP2PConnection conn) $
-				void $ receiveContent Nothing nullMeterUpdate
-					sizer storer noothermessages getreq
-	void $ liftIO $ forkIO $ waitfinal endv finalv conn annexworker
-	(Len len, bs) <- liftIO $ atomically $ takeTMVar bsv
-	bv <- liftIO $ newMVar (filter (not . B.null) (L.toChunks bs))
-	szv <- liftIO $ newMVar 0
-	let streamer = S.SourceT $ do
-		\s -> s (stream (bv, szv, len, endv, validityv, finalv))
-			`onException` streamexception finalv
- 	return $ addHeader (DataLength len) streamer
+serveGet mst su apiver (B64Key k) cu bypass baf startat sec auth =
+	withPerRepoServerState mst su sec auth ReadAction $ \st mode -> do
+		conn <- getP2PConnection apiver WorkerPoolRunner cu su bypass id st mode
+		bsv <- liftIO newEmptyTMVarIO
+		endv <- liftIO newEmptyTMVarIO
+		validityv <- liftIO newEmptyTMVarIO
+		finalv <- liftIO newEmptyTMVarIO
+		annexworker <- liftIO $ async $ handleRequestAnnex st RequestRunner $ do
+			let storer _offset len = sendContentWith $ \bs -> liftIO $ do
+				atomically $ putTMVar bsv (len, bs)
+				atomically $ takeTMVar endv
+				signalFullyConsumedByteString $
+					connOhdl $ serverP2PConnection conn
+				return $ \v -> do
+					liftIO $ atomically $ putTMVar validityv v
+					return True
+			let noothermessages = const Nothing
+			enteringStage (TransferStage Upload) $
+				runFullProto (clientRunState conn) remoteList (clientP2PConnection conn) $
+					void $ receiveContent Nothing nullMeterUpdate
+						sizer storer noothermessages getreq
+		void $ liftIO $ forkIO $ waitfinal endv finalv conn annexworker
+		(Len len, bs) <- liftIO $ atomically $ takeTMVar bsv
+		bv <- liftIO $ newMVar (filter (not . B.null) (L.toChunks bs))
+		szv <- liftIO $ newMVar 0
+		let streamer = S.SourceT $ do
+			\s -> s (stream (bv, szv, len, endv, validityv, finalv))
+				`onException` streamexception finalv
+	 	return $ addHeader (DataLength len) streamer
   where
 	stream (bv, szv, len, endv, validityv, finalv) =
 		S.fromActionStep B.null $
@@ -240,12 +241,16 @@ serveCheckPresent
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler CheckPresentResult
-serveCheckPresent st su apiver (B64Key k) cu bypass sec auth = do
-	res <- withP2PConnection apiver WorkerPoolRunner st cu su bypass sec auth ReadAction id
-		$ \(conn, _) -> liftIO $ proxyClientNetProto conn $ checkPresent k
-	case res of
-		Right b -> return (CheckPresentResult b)
-		Left err -> throwError $ err500 { errBody = encodeBL err }
+serveCheckPresent mst su apiver (B64Key k) cu bypass sec auth =
+	withPerRepoServerState mst su sec auth ReadAction go
+  where
+	go st mode = do
+		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
+			\conn -> liftIO $ proxyClientNetProto conn $
+				checkPresent k
+		case res of
+			Right b -> return (CheckPresentResult b)
+			Left err -> throwError $ err500 { errBody = encodeBL err }
 
 serveRemove
 	:: APIVersion v
@@ -259,15 +264,19 @@ serveRemove
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler t
-serveRemove st resultmangle su apiver (B64Key k) cu bypass sec auth = changesBranch st su $ do
-	res <- withP2PConnection apiver WorkerPoolRunner st cu su bypass sec auth RemoveAction id
-		$ \(conn, _) ->
-			liftIO $ proxyClientNetProto conn $ remove Nothing k
-	case res of
-		(Right b, plusuuids) -> return $ resultmangle $ 
-			RemoveResultPlus b (map B64UUID (fromMaybe [] plusuuids))
-		(Left err, _) -> throwError $
-			err500 { errBody = encodeBL err }
+serveRemove mst resultmangle su apiver (B64Key k) cu bypass sec auth = 
+	changesBranch mst su $
+		withPerRepoServerState mst su sec auth RemoveAction go
+  where
+	go st mode = do
+		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
+			\conn -> liftIO $ proxyClientNetProto conn $
+				remove Nothing k
+		case res of
+			(Right b, plusuuids) -> return $ resultmangle $ 
+				RemoveResultPlus b (map B64UUID (fromMaybe [] plusuuids))
+			(Left err, _) -> throwError $
+				err500 { errBody = encodeBL err }
 
 serveRemoveBefore
 	:: APIVersion v
@@ -281,16 +290,19 @@ serveRemoveBefore
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler RemoveResultPlus
-serveRemoveBefore st su apiver (B64Key k) cu bypass (Timestamp ts) sec auth = changesBranch st su $ do
-	res <- withP2PConnection apiver WorkerPoolRunner st cu su bypass sec auth RemoveAction id
-		$ \(conn, _) ->
-			liftIO $ proxyClientNetProto conn $
+serveRemoveBefore mst su apiver (B64Key k) cu bypass (Timestamp ts) sec auth =
+	changesBranch mst su $
+		withPerRepoServerState mst su sec auth RemoveAction go
+  where
+	go st mode = do
+		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
+			\conn -> liftIO $ proxyClientNetProto conn $
 				removeBeforeRemoteEndTime ts k
-	case res of
-		(Right b, plusuuids) -> return $ 
-			RemoveResultPlus b (map B64UUID (fromMaybe [] plusuuids))
-		(Left err, _) -> throwError $
-			err500 { errBody = encodeBL err }
+		case res of
+			(Right b, plusuuids) -> return $ 
+				RemoveResultPlus b (map B64UUID (fromMaybe [] plusuuids))
+			(Left err, _) -> throwError $
+				err500 { errBody = encodeBL err }
 
 serveGetTimestamp
 	:: APIVersion v
@@ -302,14 +314,17 @@ serveGetTimestamp
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler GetTimestampResult
-serveGetTimestamp st su apiver cu bypass sec auth = do
-	res <- withP2PConnection apiver WorkerPoolRunner st cu su bypass sec auth ReadAction id
-		$ \(conn, _) ->
-			liftIO $ proxyClientNetProto conn getTimestamp
-	case res of
-		Right ts -> return $ GetTimestampResult (Timestamp ts)
-		Left err -> throwError $
-			err500 { errBody = encodeBL err }
+serveGetTimestamp mst su apiver cu bypass sec auth =
+	withPerRepoServerState mst su sec auth ReadAction go
+  where
+	go st mode = do
+		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass id st mode $
+			\conn -> liftIO $ proxyClientNetProto conn
+				getTimestamp
+		case res of
+			Right ts -> return $ GetTimestampResult (Timestamp ts)
+			Left err -> throwError $
+				err500 { errBody = encodeBL err }
 
 servePut
 	:: APIVersion v
@@ -328,26 +343,37 @@ servePut
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler t
-servePut mst resultmangle su apiver (Just True) _ k cu bypass baf _ _ sec auth = changesBranch mst su $ do
-	res <- withP2PConnection' apiver WorkerPoolRunner mst cu su bypass sec auth WriteAction
-		(\cst -> cst { connectionWaitVar = False }) (liftIO . protoaction)
-	servePutResult resultmangle res
+servePut mst resultmangle su apiver (Just True) _ k cu bypass baf _ _ sec auth =
+	changesBranch mst su $
+		withPerRepoServerState mst su sec auth WriteAction go
   where
-	protoaction conn = servePutAction conn k baf $ \_offset -> do
+	go st mode = do
+		res <- withP2PConnection' apiver WorkerPoolRunner cu su bypass nowait st mode
+			(liftIO . protoaction st)
+		servePutResult resultmangle res
+
+	nowait cst = cst { connectionWaitVar = False }
+	protoaction st conn = servePutAction (conn, st) k baf $ \_offset -> do
 		net $ sendMessage DATA_PRESENT
 		checkSuccessPlus
-servePut mst resultmangle su apiver _datapresent (DataLength len) k cu bypass baf moffset stream sec auth = changesBranch mst su $ do
-	validityv <- liftIO newEmptyTMVarIO
-	let validitycheck = local $ runValidityCheck $
-		liftIO $ atomically $ readTMVar validityv
-	tooshortv <- liftIO newEmptyTMVarIO
-	content <- liftIO $ S.unSourceT stream (gather validityv tooshortv)
-	res <- withP2PConnection' apiver WorkerPoolRunner mst cu su bypass sec auth WriteAction
-		(\cst -> cst { connectionWaitVar = False }) $ \(conn, st) -> do
-			liftIO $ void $ async $ checktooshort conn tooshortv
-			liftIO (protoaction conn st content validitycheck)
-	servePutResult resultmangle res
+servePut mst resultmangle su apiver _datapresent (DataLength len) k cu bypass baf moffset stream sec auth =
+	changesBranch mst su $
+		withPerRepoServerState mst su sec auth WriteAction go
   where
+	go st mode = do
+		validityv <- liftIO newEmptyTMVarIO
+		let validitycheck = local $ runValidityCheck $
+			liftIO $ atomically $ readTMVar validityv
+		tooshortv <- liftIO newEmptyTMVarIO
+		content <- liftIO $ S.unSourceT stream (gather validityv tooshortv)
+		res <- withP2PConnection' apiver WorkerPoolRunner cu su bypass nowait st mode $
+			\conn -> do
+				liftIO $ void $ async $ checktooshort conn tooshortv
+				liftIO (protoaction conn st content validitycheck)
+		servePutResult resultmangle res
+
+	nowait cst = cst { connectionWaitVar = False }
+
 	protoaction conn st content validitycheck = 
 		servePutAction (conn, st) k baf $ \offset' ->
 			let offsetdelta = offset' - offset
@@ -371,22 +397,22 @@ servePut mst resultmangle su apiver _datapresent (DataLength len) k cu bypass ba
 	-- than expected ByteString by truncating to the expected length. 
 	-- Returns a shorter than expected ByteString when the data is not
 	-- valid.
-	gather validityv tooshortv = unsafeInterleaveIO . go 0
+	gather validityv tooshortv = unsafeInterleaveIO . got 0
 	  where
-		go n S.Stop = do
+		got n S.Stop = do
 			atomically $ do
 				writeTMVar validityv $
 					if n == len then Valid else Invalid
 				writeTMVar tooshortv (n /= len)
 			return LI.Empty
-		go n (S.Error _err) = do
+		got n (S.Error _err) = do
 			atomically $ do
 				writeTMVar validityv Invalid
 				writeTMVar tooshortv (n /= len)
 			return LI.Empty
-		go n (S.Skip s) = go n s
-		go n (S.Effect ms) = ms >>= go n
-		go n (S.Yield v s) =
+		got n (S.Skip s) = got n s
+		got n (S.Effect ms) = ms >>= got n
+		got n (S.Yield v s) =
 			let !n' = n + fromIntegral (B.length v)
 			in if n' > len
 				then do
@@ -396,8 +422,8 @@ servePut mst resultmangle su apiver _datapresent (DataLength len) k cu bypass ba
 					return $ LI.Chunk
 						(B.take (fromIntegral (len - n')) v)
 						LI.Empty
-				else LI.Chunk v <$> unsafeInterleaveIO (go n' s)
-			
+				else LI.Chunk v <$> unsafeInterleaveIO (got n' s)
+	
 	-- The connection can no longer be used when too short a DATA has
 	-- been written to it.
 	checktooshort conn tooshortv = do
@@ -458,16 +484,21 @@ servePutOffset
 	-> IsSecure
 	-> Maybe Auth
 	-> Handler t
-servePutOffset st resultmangle su apiver (B64Key k) cu bypass sec auth = do
-	res <- withP2PConnection apiver WorkerPoolRunner st cu su bypass sec auth WriteAction
-		(\cst -> cst { connectionWaitVar = False }) $ \(conn, _) ->
-			liftIO $ proxyClientNetProto conn $ getPutOffset k af
-	case res of
-		Right offset -> return $ resultmangle $
-			PutOffsetResultPlus (Offset offset)
-		Left plusuuids -> return $ resultmangle $
-			PutOffsetResultAlreadyHavePlus (map B64UUID plusuuids)
+servePutOffset mst resultmangle su apiver (B64Key k) cu bypass sec auth = do
+	withPerRepoServerState mst su sec auth WriteAction go
   where
+	go st mode = do
+		res <- withP2PConnection apiver WorkerPoolRunner cu su bypass nowait st mode $
+			\conn -> liftIO $ proxyClientNetProto conn $
+				getPutOffset k af
+		case res of
+			Right offset -> return $ resultmangle $
+				PutOffsetResultPlus (Offset offset)
+			Left plusuuids -> return $ resultmangle $
+				PutOffsetResultAlreadyHavePlus (map B64UUID plusuuids)
+	
+	nowait cst = cst { connectionWaitVar = False }
+
 	af = AssociatedFile Nothing
 
 serveLockContent
@@ -482,15 +513,15 @@ serveLockContent
 	-> Maybe Auth
 	-> Handler LockResult
 serveLockContent mst su apiver (B64Key k) cu bypass sec auth =
-	checkAuthActionClass mst su sec auth LockAction $ \st mode ->
+	withPerRepoServerState mst su sec auth LockAction $ \st mode ->
 		ifM (liftIO $ consumeLockedFilesQSem st)
 			( go st mode
 			, return $ LockResult False Nothing
 			)
   where
 	go st mode = do
-		(conn, st') <- getP2PConnection' apiver LockRunner cu su bypass id st mode
-		liftIO $ mkLocker (lock conn st') (unlock conn st') >>= \case
+		conn <- getP2PConnection apiver LockRunner cu su bypass id st mode
+		liftIO $ mkLocker (lock conn st) (unlock conn st) >>= \case
 			Just (locker, lockid) -> do
 				liftIO $ storeLock lockid locker st
 				return $ LockResult True (Just lockid)
@@ -539,7 +570,7 @@ serveKeepLocked
 	-> S.SourceT IO UnlockRequest
 	-> Handler LockResult
 serveKeepLocked mst su _apiver lckid _cu _bypass sec auth _ _ unlockrequeststream = do
-	checkAuthActionClass mst su sec auth LockAction $ \st _ -> do
+	withPerRepoServerState mst su sec auth LockAction $ \st _ -> do
 		liftIO $ keepingLocked lckid st
 		_ <- liftIO $ S.unSourceT unlockrequeststream (go st)
 		return (LockResult False Nothing)

@@ -42,6 +42,33 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
 
+withPerRepoServerState
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> IsSecure
+	-> Maybe Auth
+	-> ActionClass
+	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
+	-> Handler a
+withPerRepoServerState mstv su sec auth actionclass =
+	withPerRepoServerState' mstv su 
+		(checkAuthActionClass sec auth actionclass)
+
+-- XXX convert getPerRepoServerState into this.
+-- XXX Make the activev be set to 1 atomically at the same time that
+-- the LRU is updated, to avoid any race. Then when the go action
+-- passed to this finishes, decrement the activev. If a P2P connection
+-- was started in the meantime, it will also increment the activev,
+-- and so the per repo state will remain active until the P2P connection
+-- shuts down.
+withPerRepoServerState'
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> (Maybe PerRepoServerState -> Either ServerError P2P.ServerMode)
+	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
+	-> Handler a
+withPerRepoServerState' mstv su selectmode go = undefined
+
 -- This has a fast path and a two slow paths. The slow paths avoid
 -- blocking the fast path for long, and only one slow path can run at
 -- a time.
@@ -501,61 +528,23 @@ withP2PConnection
 	:: APIVersion v
 	=> v
 	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
 	-> B64UUID ClientSide
 	-> B64UUID ServerSide
 	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
 	-> (ConnectionParams -> ConnectionParams)
-	-> ((P2PConnectionPair, PerRepoServerState) -> Handler (Either ProtoFailure a))
+	-> PerRepoServerState
+	-> P2P.ServerMode
+	-> (P2PConnectionPair -> Handler (Either ProtoFailure a))
 	-> Handler a
-withP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams connaction =
-	withP2PConnection' apiver runner mst cu su bypass sec auth actionclass fconnparams connaction'
+withP2PConnection apiver runner cu su bypass fconnparams st servermode connaction =
+	withP2PConnection' apiver runner cu su bypass fconnparams st servermode connaction'
   where
 	connaction' conn = connaction conn >>= \case
-		Right r -> return r
+		Right v -> return v
 		Left err -> throwError $
 			err500 { errBody = encodeBL (describeProtoFailure err) }
 
 withP2PConnection'
-	:: APIVersion v
-	=> v
-	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
-	-> B64UUID ClientSide
-	-> B64UUID ServerSide
-	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
-	-> (ConnectionParams -> ConnectionParams)
-	-> ((P2PConnectionPair, PerRepoServerState) -> Handler a)
-	-> Handler a
-withP2PConnection' apiver runner mst cu su bypass sec auth actionclass fconnparams connaction = do
-	(conn, st) <- getP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams
-	connaction (conn, st)
-		`finally` liftIO (releaseP2PConnection conn)
-
-getP2PConnection
-	:: APIVersion v
-	=> v
-	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
-	-> B64UUID ClientSide
-	-> B64UUID ServerSide
-	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
-	-> (ConnectionParams -> ConnectionParams)
-	-> Handler (P2PConnectionPair, PerRepoServerState)
-getP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams =
-	checkAuthActionClass mst su sec auth actionclass $
-		getP2PConnection' apiver runner cu su bypass fconnparams
-
-getP2PConnection'
 	:: APIVersion v
 	=> v
 	-> AnnexActionRunner
@@ -565,14 +554,31 @@ getP2PConnection'
 	-> (ConnectionParams -> ConnectionParams)
 	-> PerRepoServerState
 	-> P2P.ServerMode
-	-> Handler (P2PConnectionPair, PerRepoServerState)
-getP2PConnection' apiver runner cu su bypass fconnparams st servermode =
+	-> (P2PConnectionPair -> Handler a)
+	-> Handler a
+withP2PConnection' apiver runner cu su bypass fconnparams st servermode connaction = do
+	conn <- getP2PConnection apiver runner cu su bypass fconnparams st servermode
+	connaction conn
+		`finally` liftIO (releaseP2PConnection conn)
+
+getP2PConnection
+	:: APIVersion v
+	=> v
+	-> AnnexActionRunner
+	-> B64UUID ClientSide
+	-> B64UUID ServerSide
+	-> [B64UUID Bypass]
+	-> (ConnectionParams -> ConnectionParams)
+	-> PerRepoServerState
+	-> P2P.ServerMode
+	-> Handler P2PConnectionPair
+getP2PConnection apiver runner cu su bypass fconnparams st servermode =
 	liftIO (acquireP2PConnection st runner cp) >>= \case
 		Left (ConnectionFailed err) -> 
 			throwError err502 { errBody = encodeBL err }
 		Left TooManyConnections ->
 			throwError err503
-		Right v -> return (v, st)
+		Right v -> return v
   where
 	cp = fconnparams $ ConnectionParams
 		{ connectionProtocolVersion = protocolVersion apiver
@@ -584,34 +590,29 @@ getP2PConnection' apiver runner cu su bypass fconnparams st servermode =
 		}
 
 checkAuthActionClass
-	:: TMVar P2PHttpServerState
-	-> B64UUID ServerSide
-	-> IsSecure
+	:: IsSecure
 	-> Maybe Auth
 	-> ActionClass
-	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
-	-> Handler a
-checkAuthActionClass mstv su sec auth actionclass go =
-	liftIO (getPerRepoServerState mstv su) >>= \case
-		Just st -> select st
-		Nothing -> throwError err404
+	-> Maybe PerRepoServerState
+	-> Either ServerError P2P.ServerMode
+checkAuthActionClass sec auth actionclass (Just st) = case (sm, actionclass) of
+	(ServerMode { serverMode = P2P.ServeReadWrite }, _) ->
+		Right P2P.ServeReadWrite
+	(ServerMode { unauthenticatedLockingAllowed = True }, LockAction) ->
+		Right P2P.ServeReadOnly
+	(ServerMode { serverMode = P2P.ServeAppendOnly }, RemoveAction) -> 
+		Left $ forbiddenWithoutAuth sm
+	(ServerMode { serverMode = P2P.ServeAppendOnly }, _) ->
+		Right P2P.ServeAppendOnly
+	(ServerMode { serverMode = P2P.ServeReadOnly }, ReadAction) ->
+		Right P2P.ServeReadOnly
+	(ServerMode { serverMode = P2P.ServeReadOnly }, _) -> 
+		Left $ forbiddenWithoutAuth sm
+	(CannotServeRequests, _) -> 
+		Left basicAuthRequired
   where
-	select st = case (sm, actionclass) of
-		(ServerMode { serverMode = P2P.ServeReadWrite }, _) ->
-			go st P2P.ServeReadWrite
-		(ServerMode { unauthenticatedLockingAllowed = True }, LockAction) ->
-			go st P2P.ServeReadOnly
-		(ServerMode { serverMode = P2P.ServeAppendOnly }, RemoveAction) -> 
-			throwError $ forbiddenWithoutAuth sm
-		(ServerMode { serverMode = P2P.ServeAppendOnly }, _) ->
-			go st P2P.ServeAppendOnly
-		(ServerMode { serverMode = P2P.ServeReadOnly }, ReadAction) ->
-			go st P2P.ServeReadOnly
-		(ServerMode { serverMode = P2P.ServeReadOnly }, _) -> 
-			throwError $ forbiddenWithoutAuth sm
-		(CannotServeRequests, _) -> throwError basicAuthRequired
-	  where
-		sm = getServerMode st sec auth
+	sm = getServerMode st sec auth
+checkAuthActionClass _ _ _ Nothing = Left err404
 
 forbiddenAction :: ServerError
 forbiddenAction = err403
