@@ -55,6 +55,7 @@ data PerRepoServerState = PerRepoServerState
 	, branchChangesInProgress :: TMVar Bool
 	, perRepoServerStateShutdown :: IO ()
 	, handleRequestAnnex :: forall a. AnnexActionRunner -> Annex a -> IO (Either SomeException a)
+	, activityIndicator :: ActivityIndicator
 	}
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
@@ -136,8 +137,8 @@ data AnnexActionRunner
 	| LockRunner
 
 data ActivityIndicator = ActivityIndicator
-	{ activityStart :: IO ()
-	, activityEnd :: IO ()
+	{ activityStart :: STM ()
+	, activityEnd :: STM ()
 	}
 
 -- | Each call makes a new independent AnnexWorker state.

@@ -67,13 +67,13 @@ openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize c
   where
 	bypass = P2P.Bypass $ S.fromList $ connectionBypass connparams
 	proxyconnection proxyrunner openconn = do
-		activityStart active
+		atomically $ activityStart active
 		(proxyRunner proxyrunner) openconn >>= \case
 			Right conn -> proxyConnection proxyconnectionpoolsize
 				active connparams proxyrunner proxypool 
 				proxyrunnermap conn ready
 			Left ex -> do
-				activityEnd active
+				atomically $ activityEnd active
 				return $ Left $
 					ConnectionFailed $ show ex
 
@@ -103,14 +103,14 @@ localP2PConnectionPair connparams active startworker = do
 	clientrunst <- mkClientRunState connparams
 	serverrunst <- mkServerRunState connparams
 	asyncworker <- async $ do
-		activityStart active
+		atomically $ activityStart active
 		startworker serverrunst serverconn
 	let releaseconn closeit = void $ tryNonAsync $ do
 		when closeit $ do
 			liftIO $ closeConnection clientconn
 			liftIO $ closeConnection serverconn
 		void $ liftIO $ wait asyncworker
-		activityEnd active
+		atomically $ activityEnd active
 	return $ Right $ P2PConnectionPair
 		{ clientRunState = clientrunst
 		, clientP2PConnection = clientconn
@@ -211,7 +211,7 @@ proxyConnection proxyconnectionpoolsize active connparams runner proxypool proxy
 						proxypool proxyconnectionpoolsize (proxyConnectionKey proxyconn) proxyconn
 					mapM_ (closeProxyConnection proxyrunnermap) evicted
 				else closeProxyConnection proxyrunnermap proxyconn
-			activityEnd active
+			atomically $ activityEnd active
 
 	return $ Right $ P2PConnectionPair
 		{ clientRunState = clientrunst

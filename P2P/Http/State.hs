@@ -54,20 +54,34 @@ withPerRepoServerState mstv su sec auth actionclass =
 	withPerRepoServerState' mstv su 
 		(checkAuthActionClass sec auth actionclass)
 
--- XXX convert getPerRepoServerState into this.
--- XXX Make the activev be set to 1 atomically at the same time that
--- the LRU is updated, to avoid any race. Then when the go action
--- passed to this finishes, decrement the activev. If a P2P connection
--- was started in the meantime, it will also increment the activev,
--- and so the per repo state will remain active until the P2P connection
--- shuts down.
 withPerRepoServerState'
 	:: TMVar P2PHttpServerState
 	-> B64UUID ServerSide
-	-> (Maybe PerRepoServerState -> Either ServerError P2P.ServerMode)
+	-> (PerRepoServerState -> Either ServerError P2P.ServerMode)
 	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
 	-> Handler a
-withPerRepoServerState' mstv su selectmode go = undefined
+withPerRepoServerState' mstv su selectmode cont =
+	liftIO (getPerRepoServerState mstv su start) >>= \case
+		Just repost -> go repost
+			`finally` liftIO (atomically (done repost))
+		Nothing -> throwError err404
+  where
+	go repost = case selectmode repost of
+		Right servermode -> cont repost servermode
+		Left servererror -> throwError servererror
+	
+	-- The state is made active in the same transaction that gets it
+	-- from the LRU, and remains active until the Handler is done.
+	--
+	-- Note that starting a P2P connection, or running an Annex action
+	-- also update the activity indicator (and so activity can continue
+	-- after the Handler).
+	--
+	-- The purpose of indicating activity so early here is to avoid a
+	-- race where the state is shutdown before the Handler starts 
+	-- to use it.
+	start = activityStart . activityIndicator
+	done = activityEnd . activityIndicator
 
 -- This has a fast path and a two slow paths. The slow paths avoid
 -- blocking the fast path for long, and only one slow path can run at
@@ -81,8 +95,13 @@ withPerRepoServerState' mstv su selectmode go = undefined
 -- anything using it to finish. Then it starts up a new state.
 --
 -- When it's not in the servedRepos, the other slow path uses updateRepos.
-getPerRepoServerState :: TMVar P2PHttpServerState -> B64UUID ServerSide -> IO (Maybe PerRepoServerState)
-getPerRepoServerState mstv su = go update
+getPerRepoServerState
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> (PerRepoServerState -> STM ())
+	-- ^ This is run in the same transaction that updates the LRU.
+	-> IO (Maybe PerRepoServerState)
+getPerRepoServerState mstv su prepareforuse = go update
   where
 	u = fromB64UUID su
 
@@ -100,6 +119,7 @@ getPerRepoServerState mstv su = go update
 					let !lru' = addLRU lru (repoPath r) st
 					putTMVar mstv $
 						mst { activeRepos = lru' }
+					prepareforuse st
 					return (Just (Right st))
 				(lru, Nothing) -> do
 					putTMVar mstv $ mst { activeRepos = lru }
@@ -132,6 +152,7 @@ getPerRepoServerState mstv su = go update
 					mst <- takeTMVar mstv
 					let !lru' = addLRU (activeRepos mst) (repoPath r) newst
 					putTMVar mstv $ mst { activeRepos = lru' }
+					prepareforuse newst
 				debug "P2P.Http" $ concat
 					[ "Activated repository "
 					, fromOsPath (repoPath r)
@@ -179,11 +200,11 @@ getPerRepoServerState mstv su = go update
 			Left False -> return Nothing
 	
 	update' servedrepos updaterepos = do
+		debug "P2P.Http" "Rescanning repositories."
 		UpdateResult changes <- updaterepos servedrepos
 		if null changes
 			then return False
 			else do
-				debug "P2P.Http" "Rescanned for repositories."
 				updatestate changes
 				return True
 	
@@ -353,9 +374,9 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	endv <- liftIO newEmptyTMVarIO
 	activev <- liftIO $ newTMVarIO (0 :: Int)
 	let active = ActivityIndicator
-		{ activityStart = atomically $
+		{ activityStart =
 			putTMVar activev . succ =<< takeTMVar activev
-		, activityEnd = atomically $
+		, activityEnd =
 			putTMVar activev . pred =<< takeTMVar activev
 		}
 	
@@ -376,6 +397,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		, branchChangesInProgress = branchchanges
 		, perRepoServerStateShutdown = endit activev endv asyncservicer asynccommitter annexstate annexread
 		, handleRequestAnnex = handlerequestannex annexstate annexread active
+		, activityIndicator = active
 		}
   where
 	acquireconn reqv annexstate annexread runnertype connparams = do
@@ -426,11 +448,15 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		noactivityindication = ActivityIndicator noop noop
 
 	handlerequestannex _ _ active WorkerPoolRunner a = 
-		bracket_ (activityStart active) (activityEnd active) $
-			inAnnexWorker (jobscounterOpt opts) workerpool a
+		bracket_
+			(atomically (activityStart active))
+			(atomically (activityEnd active)) $
+			(inAnnexWorker (jobscounterOpt opts) workerpool a)
 	handlerequestannex annexstate annexread active RequestRunner a =
-		bracket_ (activityStart active) (activityEnd active) $
-			handleRequestAnnex' annexstate annexread a
+		bracket_
+			(atomically (activityStart active))
+			(atomically (activityEnd active))
+			(handleRequestAnnex' annexstate annexread a)
 	-- Locks persist even after perRepoServerStateShutdown, 
 	-- so do not indicate activity when running them.
 	handlerequestannex annexstate annexread _ LockRunner a = 
@@ -610,9 +636,9 @@ checkAuthActionClass
 	:: IsSecure
 	-> Maybe Auth
 	-> ActionClass
-	-> Maybe PerRepoServerState
+	-> PerRepoServerState
 	-> Either ServerError P2P.ServerMode
-checkAuthActionClass sec auth actionclass (Just st) = case (sm, actionclass) of
+checkAuthActionClass sec auth actionclass st = case (sm, actionclass) of
 	(ServerMode { serverMode = P2P.ServeReadWrite }, _) ->
 		Right P2P.ServeReadWrite
 	(ServerMode { unauthenticatedLockingAllowed = True }, LockAction) ->
@@ -629,7 +655,6 @@ checkAuthActionClass sec auth actionclass (Just st) = case (sm, actionclass) of
 		Left basicAuthRequired
   where
 	sm = getServerMode st sec auth
-checkAuthActionClass _ _ _ Nothing = Left err404
 
 forbiddenAction :: ServerError
 forbiddenAction = err403
