@@ -64,12 +64,27 @@ A plan to fix this:
   probably leak resources. It should be ok to just shut down all proxies
   for a repo when freeing its state. TODO
 
+* It's possible that a very slow transfer of a lot of data to a rarely used
+  repository will result in the least recently used repository still being
+  in use. It would be good to avoid blocking for a long time waiting for
+  shutdown of that repository.
+
+  Here's how: Make activityEnd check if the PerRepoServerState is now idle.
+  If so, move it from its current position in the LRU to the end of the
+  LRU. So popLRU will always yield a state that is inactive. Unless every
+  repo in it is active.
+
+* Note that --activerepositories=N necessarily opens up the potential
+  for a DOS attack, if N is less than the total number of repositories
+  served. So does --workerpool=N. It was already possible to DOS
+  attack --jobs and --proxyconnections. 
+  [[todo/document_p2phttp_DOS_prevention_strategies]].
+
 ----
 
 Work underway in `p2phttp_jobs_scaling` branch. --[[Joey]]
 
-Update: At this point, I have addressed all of the above except for
-proxies. It still needs to be tested fully.
+It still needs to be tested fully.
 
 Known problems:
 

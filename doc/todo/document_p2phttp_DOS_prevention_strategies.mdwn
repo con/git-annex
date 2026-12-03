@@ -1,0 +1,33 @@
+`git-annex p2phttp`, when configured to allow unauthenticated access and
+exposed to the internet, is vulnerable to DOS attacks.
+
+I mean, of course it is. Generally git-annex avoids needing to worry about
+DOS attacks by being peer to peer, with peers you know. p2phttp though
+can be in the realm of a public server. *shudder*
+
+This ought to be documented as a way that p2phttp differs from the rest of
+git-annex. And there should be guidance to users for dealing with DOS
+attacks.
+
+Some specific considerations:
+
+* --proxyconnections=N -- If an attacker does N
+  stalled or slow transfers to a proxied remote, they can keep anyone else
+  from using any proxied remotes.
+* --activerepositories=N -- If an attacker does N
+  stalled or slow transfers, each to a different repository, they can prevent
+  others from using any of the other repositories that p2phttp --directory
+  is serving.
+* --jobs=N -- If an attacker does N stalled or slow transfers
+  they can prevent any other use of the server. (They have to distribute
+  them amoung enough repositories so as not to exceed --workerpool.)
+* --workerpool=N -- If an attacker does N stalled or slow
+  transfers to a repository, they can prevent any other access to that
+  repository.
+* --lockedfiles=N -- An attacker can keep anyone else from
+  locking files, which can prevent `git-annex drop` from treating
+  the p2phttp server as one of numcopies.
+* Of course an attacker can also try to overload the server's bandwidth,
+  or load, or open too many ports, etc.
+* Note that p2phttp disables warp's slowloris attack prevention.
+

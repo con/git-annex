@@ -1,0 +1,37 @@
+When using eg `git-annex p2phttp --unauth-readonly --authenv`
+it would be good to split the resources between anonymous and authenticated
+users.
+
+Currently, an anonymous user can mount a DOS attack using any
+of the methods described in [[document_p2phttp_DOS_prevention_strategies]]
+and affect authenticated users as well. For example, with --workerpool=10,
+an anonymous attacker who keeps 10 downloads running slowly/stalled 
+from a repository prevents autenticated users from accessing that
+repository.
+
+One way around this problem is to have 2 p2phttp processes on different
+ports, one with --unauth-readonly and the other with --authenv. Then only
+the former can be DOSed by anonymous users (aside from DOS attacks against
+the whole server.) But that complicates things for users by needing
+different urls. Also it means some redundant resource use.
+
+It should be possible for p2phttp to have a pair of P2PHttpServerStates
+and serve them both on the same port, using one for authenticated users
+and the other for unauthenticated. 
+
+And there could be a configurable division of resources between
+the two. Eg `--auth-percent=90 --jobs=100 --activerepositories=1000`
+would mean that authenticated users get 90 jobs and 900 active
+repositories, with unauthenticated users getting only 10 and 100
+respectively.
+
+It would make sense to move the servedRepos out of P2PHttpServerState,
+since there is no need to maintain 2 versions of that.
+
+Note that forgejo-aneksajo IIRC does its own authentication checking, and
+passes requests through to p2phttp --wideopen. So to take advantage of
+this, it will need to be changed. Eg, it could make requests from logged
+in users be passed through with a HTTP basic auth.
+File an issue suggesting this.
+
+--[[Joey]] 
