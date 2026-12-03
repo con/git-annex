@@ -197,7 +197,7 @@ startIO o
 -- The implementation of the P2P http server is not exception safe enough
 -- to deal with Response handlers being killed at any point by warp.
 --
--- It would be better to use setTimeout, so that slowloris attacks in 
+-- It would be better to use pauseTimeout, so that slowloris attacks in 
 -- making the request are prevented. But, it does not work! See
 -- https://github.com/yesodweb/wai/issues/1058
 disableSlowlorisPrevention :: Warp.Settings -> Warp.Settings
