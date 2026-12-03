@@ -364,18 +364,18 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		branchCommitter branchchanges endv
 			(handlerequestannex annexstate annexread active)
 	let endit = do
-		-- Stop processing connection requests.
-		atomically $ putTMVar endv ()
-		wait asyncservicer
-		wait asynccommitter
-		-- TODO stop all proxy connections
-		-- Wait for any active connections and annex actions
-		-- to finish.
 		atomically $ do
+			-- Wait for any active connections and annex actions
+			-- to finish.
 			n <- takeTMVar activev
 			when (n > 0) $ do
 				putTMVar activev n
 				retry
+			-- Stop processing connection requests.
+			atomically $ putTMVar endv ()
+		wait asyncservicer
+		wait asynccommitter
+		-- TODO stop all proxy connections
 
 		quiesceAllIdleAnnexWorkers workerpool
 		-- TODO quiesce proxy runners
