@@ -60,44 +60,24 @@ A plan to fix this:
   memory use would be more optimal, and the --workers switch would not
   be needed (--jobs would be enough).)
 
-* The ProxyRunnerMap gets lost when a repo state is freed, which will
-  probably leak resources. It should be ok to just shut down all proxies
-  for a repo when freeing its state. TODO
-
-* It's possible that a very slow transfer of a lot of data to a rarely used
-  repository will result in the least recently used repository still being
-  in use. It would be good to avoid blocking for a long time waiting for
-  shutdown of that repository.
-
-  Here's how: Make activityEnd check if the PerRepoServerState is now idle.
-  If so, move it from its current position in the LRU to the end of the
-  LRU. So popLRU will always yield a state that is inactive. Unless every
-  repo in it is active.
-
 * Note that --activerepositories=N necessarily opens up the potential
   for a DOS attack, if N is less than the total number of repositories
   served. So does --workerpool=N. It was already possible to DOS
   attack --jobs and --proxyconnections. 
-  [[todo/document_p2phttp_DOS_prevention_strategies]].
+  So this is not a blocker. 
+  [[todo/document_p2phttp_DOS_prevention_strategies]]. 
+
+* The ProxyRunnerMap gets lost when a repo state is freed, which will
+  probably leak resources. It should be ok to just shut down all proxies
+  for a repo when freeing its state. TODO
 
 ----
 
-Work underway in `p2phttp_jobs_scaling` branch. --[[Joey]]
+Implementation is in the `p2phttp_jobs_scaling` branch. --[[Joey]]
 
-It still needs to be tested fully.
+It still needs to be tested fully. Especially with proxies.
 
-Known problems:
-
-* When --activeconnections is low and activity is high, there is a race
-  that leads to "internal server error".
-
-  getPerRepoServerState can return a PerRepoServerState and then it gets
-  shutdown before the request calls acquireP2PConnection or handleRequestAnnex.
-  
-  For this to happen, the server has to be under so much load that the state,
-  having been put to the front of the LRU cache by getPerRepoServerState, becomes
-  the oldest thing in the LRU cache before the request handler gets a chance to
-  run at all. So --activeconnections=1 is a good way to see it, but with more
-  load, it could happen with more active connections.
+See also: [[p2phttp_improve_LRU]] for an improvement to this that I have
+deferred until later.
 
 [[!tag projects/INM7]]
