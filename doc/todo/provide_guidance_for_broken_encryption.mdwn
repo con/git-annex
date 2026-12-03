@@ -1,0 +1,34 @@
+What should a user do if they have an encrypted special remote, and the
+encryption used has been broken, or weakened, or there are scary
+announcements from the NSA about it?
+
+git-annex has good support for dealing with insecure hashes, and it would
+be good to have something similar for encrypted special remotes.
+
+This should include
+
+* Descriptions of how the different encryption= settings affect the
+  threat models if the underlying encryption is broken.
+
+  For example, with encryption=hybrid, just a break in public key crypto
+  is not enough, the attacker also needs access to the git-annex branch,
+  in order to get and decrypt the symmetric key that is actually used to
+  encrypt the files.
+
+* Maybe a way for git-annex to detect when there is a problem, and warn
+  about it.
+
+  (This may be difficult because git-annex outsources encryption
+  to eg gpg, and doesn't have any way to know how gpg was configured to
+  encrypt something.)
+
+* A process that users can follow to end up in the best endpoint possible
+  for them that their situation allows.
+
+  For example, with encryption=hybrid, rewriting the git-annex branch
+  history to wipe out the encrypted symmetric key, and replacing it
+  with a symmetric key encrypted using a non-broken method would
+  let the user keep using the encrypted special remote securely, so long
+  as every clone of the git repo can be updated, and all old backups removed.
+
+--[[Joey]]
