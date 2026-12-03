@@ -11,9 +11,6 @@ attacks.
 
 Some specific considerations:
 
-* --proxyconnections=N -- If an attacker does N
-  stalled or slow transfers to a proxied remote, they can keep anyone else
-  from using any proxied remotes.
 * --activerepositories=N -- If an attacker does N
   stalled or slow transfers, each to a different repository, they can prevent
   others from using any of the other repositories that p2phttp --directory
