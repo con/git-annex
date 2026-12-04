@@ -14,7 +14,6 @@ import Types.Direction
 import Control.Concurrent
 import Control.Concurrent.Async
 import qualified Data.Set as S
-import Data.Unique
 import Control.Monad
 
 -- | Pool of worker threads. 
@@ -183,17 +182,3 @@ allIdle pool = all idle (workerList pool)
   where
 	idle (IdleWorker _) = True
 	idle (ActiveWorker _ _) = False
-
-{- Tags each value in a WorkerPool with a Unique identifier. -}
-taggedWorkerPool :: WorkerPool t -> IO (WorkerPool (t, Unique))
-taggedWorkerPool wp = do
-	wl <- forM (workerList wp) $ \w -> do
-		u <- newUnique
-		return (fmap (\v -> (v, u)) w)
-	sl <- zip (spareVals wp)
-		<$> replicateM (length (spareVals wp)) newUnique
-	return $ WorkerPool
-		{ usedStages = usedStages wp
-		, workerList = wl
-		, spareVals = sl
-		} 

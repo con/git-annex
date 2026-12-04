@@ -1,0 +1,13 @@
+While working on `p2phttp` I often find myself doing things like:
+
+* make 10k git repos and clones, populate with small and big files
+* run `git-annex move --to origin; git-annex move --from origin` in a loop
+  in some number of the clones concurrently, and make sure it doesn't fail
+* make sure that the p2phttp process doesn't get too many open files,
+  child processes, or grow to use too much memory
+* occasionally kill a git-annex process while it's in the middle of an
+  operation, and make sure p2phttp continues working and doesn't leak
+  any resources
+
+This would be good to have as a command like other build-in testing
+commands. --[[Joey]]

@@ -35,17 +35,17 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 
 openProxyConnection
-	::  Maybe (S.Set Logs.Proxy.Proxy)
+	:: Maybe (S.Set Logs.Proxy.Proxy)
 	-> ProxyRunnerMap
 	-> TMVar ProxyConnectionPool
 	-> ProxyConnectionPoolSize
 	-> ClusterConcurrency
 	-> ProxyConnectionKey
-	-> TMVar (IO ())
+	-> ActivityIndicator
 	-> ConnectionParams
 	-> TMVar ()
 	-> IO (Either ConnectionProblem P2PConnectionPair)
-openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize clusterconcurrency proxykey relv connparams ready = do
+openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize clusterconcurrency proxykey active connparams ready = do
 	proxyrunner <- getProxyRunner proxyrunnermap proxykey
 	let unusable reason = do
 		void $ (proxyRunner proxyrunner) (quiesce True)
@@ -66,21 +66,25 @@ openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize c
 				unusable $ show ex
   where
 	bypass = P2P.Bypass $ S.fromList $ connectionBypass connparams
-	proxyconnection proxyrunner openconn =
+	proxyconnection proxyrunner openconn = do
+		atomically $ activityStart active
 		(proxyRunner proxyrunner) openconn >>= \case
 			Right conn -> proxyConnection proxyconnectionpoolsize
-				relv connparams proxyrunner proxypool proxyrunnermap conn ready
-			Left ex -> return $ Left $
-				ConnectionFailed $ show ex
+				active connparams proxyrunner proxypool 
+				proxyrunnermap conn ready
+			Left ex -> do
+				atomically $ activityEnd active
+				return $ Left $
+					ConnectionFailed $ show ex
 
 localConnection
-	:: TMVar (IO ())
+	:: ActivityIndicator
 	-> ConnectionParams
 	-> (Annex () -> IO (Either SomeException ()))
 	-> TMVar ()
 	-> IO (Either ConnectionProblem P2PConnectionPair)
-localConnection relv connparams runner ready = 
-	localP2PConnectionPair connparams relv $ \serverrunst serverconn ->
+localConnection active connparams runner ready = 
+	localP2PConnectionPair connparams active $ \serverrunst serverconn ->
 		runner $ do
 			liftIO $ atomically $ putTMVar ready ()
 			void $ runFullProto serverrunst remoteList serverconn $
@@ -90,22 +94,23 @@ localConnection relv connparams runner ready =
 
 localP2PConnectionPair
 	:: ConnectionParams
-	-> TMVar (IO ())
+	-> ActivityIndicator
 	-> (RunState -> P2PConnection -> IO (Either SomeException ()))
 	-> IO (Either ConnectionProblem P2PConnectionPair)
-localP2PConnectionPair connparams relv startworker = do
+localP2PConnectionPair connparams active startworker = do
 	(clientconn, serverconn) <- mkP2PConnectionPair connparams
 		("http client", "http server")
 	clientrunst <- mkClientRunState connparams
 	serverrunst <- mkServerRunState connparams
-	asyncworker <- async $
+	asyncworker <- async $ do
+		atomically $ activityStart active
 		startworker serverrunst serverconn
-	let releaseconn closeit = atomically $ void $ putTMVar relv $ do
+	let releaseconn closeit = void $ tryNonAsync $ do
 		when closeit $ do
 			liftIO $ closeConnection clientconn
 			liftIO $ closeConnection serverconn
-		liftIO $ wait asyncworker
-			>>= either throwM return
+		void $ liftIO $ wait asyncworker
+		atomically $ activityEnd active
 	return $ Right $ P2PConnectionPair
 		{ clientRunState = clientrunst
 		, clientP2PConnection = clientconn
@@ -154,7 +159,7 @@ mkClientRunState connparams = do
 
 proxyConnection
 	:: ProxyConnectionPoolSize
-	-> TMVar (IO ())
+	-> ActivityIndicator
 	-> ConnectionParams
 	-> ProxyRunner
 	-> TMVar ProxyConnectionPool
@@ -162,7 +167,7 @@ proxyConnection
 	-> ProxyConnection
 	-> TMVar ()
 	-> IO (Either ConnectionProblem P2PConnectionPair)
-proxyConnection proxyconnectionpoolsize relv connparams runner proxypool proxyrunnermap proxyconn ready = do
+proxyConnection proxyconnectionpoolsize active connparams runner proxypool proxyrunnermap proxyconn ready = do
 	(clientconn, proxyfromclientconn) <- 
 		mkP2PConnectionPair connparams ("http client", "proxy")
 	clientrunst <- mkClientRunState connparams
@@ -194,10 +199,10 @@ proxyConnection proxyconnectionpoolsize relv connparams runner proxypool proxyru
 		liftIO $ closeConnection clientconn
 
 	let releaseconn connstillusable = do
-		atomically $ void $ putTMVar relv $ do
+		void $ tryNonAsync $ do
 			unless connstillusable
 				closebothsides
-			r <- liftIO $ wait asyncworker
+			void $ liftIO $ wait asyncworker
 			when connstillusable
 				closebothsides
 			if connstillusable
@@ -206,8 +211,8 @@ proxyConnection proxyconnectionpoolsize relv connparams runner proxypool proxyru
 						proxypool proxyconnectionpoolsize (proxyConnectionKey proxyconn) proxyconn
 					mapM_ (closeProxyConnection proxyrunnermap) evicted
 				else closeProxyConnection proxyrunnermap proxyconn
-			either throwM return r
-				
+			atomically $ activityEnd active
+
 	return $ Right $ P2PConnectionPair
 		{ clientRunState = clientrunst
 		, clientP2PConnection = clientconn
@@ -318,3 +323,33 @@ getProxyConnectionPool proxypool k = do
 	let (lru', res) = takeSimilarLRU lru k
 	putTMVar proxypool lru'
 	return res
+
+-- Removes matches from the pool and returns them.
+removeProxyConnectionPool
+	:: TMVar ProxyConnectionPool
+	-> (BaseProxyConnectionKey -> Bool)
+	-> IO [ProxyConnection]
+removeProxyConnectionPool proxypool match = atomically $ do
+	lru <- takeTMVar proxypool
+	let matches = fst $
+		M.partitionWithKey (const . match . fst) (mapFromLRU lru)
+	let !lru' = foldl' removeLRU lru (M.keys matches)
+	putTMVar proxypool lru'
+	return (M.elems matches)
+
+-- Stops idle proxy connections in the pool that are being served from
+-- the repository with the given UUID.
+stopIdleProxyConnectionsFor
+	:: UUID
+	-> TMVar ProxyConnectionPool
+	-> ProxyRunnerMap
+	-> IO ()
+stopIdleProxyConnectionsFor servingrepo proxypool proxyrunnermap = do
+	l <- removeProxyConnectionPool proxypool 
+		(\k -> proxyConnectionRepoUUID k == servingrepo)
+	mapM_ stop l
+  where
+	stop conn = tryNonAsync (closeProxyConnection proxyrunnermap conn) >>= \case
+		Right () -> return ()
+		Left ex -> debug "P2P.Http" $
+			"Unable to close a proxy connection: " ++ show ex

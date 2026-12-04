@@ -25,6 +25,7 @@ import Data.Time
 import System.IO.Unsafe (unsafePerformIO)
 
 import Utility.FileSystemEncoding
+import Utility.SafeOutput
 
 -- | The source of a debug message. For example, this could be a module or
 -- function name.
@@ -97,4 +98,4 @@ formatDebugMessage :: DebugSource -> String -> IO S.ByteString
 formatDebugMessage (DebugSource src) msg = do
 	t <- encodeBS . formatTime defaultTimeLocale "[%F %X%Q]"
 		<$> getZonedTime
-	return (t <> " (" <> src <> ") " <> encodeBS msg)
+	return (t <> " (" <> src <> ") " <> safeOutput (encodeBS msg))

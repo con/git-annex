@@ -24,9 +24,16 @@ import P2P.IO
 import Annex.UUID
 import Annex.BranchState
 import Annex.Concurrent
+import Annex.Action
+import Utility.LRU
 import Utility.ThreadScheduler
+import Utility.Debug
 import Logs.Proxy
+import Types.Concurrency
+import Types.Messages
 import qualified Annex.Branch
+import qualified Git
+import qualified Git.Construct
 
 import Servant
 import qualified Data.Map.Strict as M
@@ -35,21 +42,226 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
 
-getPerRepoServerState :: TMVar P2PHttpServerState -> B64UUID ServerSide -> IO (Maybe PerRepoServerState)
-getPerRepoServerState mstv su = do
-	mst <- atomically $ readTMVar mstv
-	case lookupst mst of
-		Just st -> return (Just st)
-		Nothing -> do
-			mst' <- atomically $ takeTMVar mstv
-			mst'' <- updateRepos mst' mst'
-			debug "P2P.Http" $
-				"Rescanned for repositories, now serving UUIDs: "
-					++ show (M.keys (servedRepos mst''))
-			atomically $ putTMVar mstv mst''
-			return $ lookupst mst''
+withPerRepoServerState
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> IsSecure
+	-> Maybe Auth
+	-> ActionClass
+	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
+	-> Handler a
+withPerRepoServerState mstv su sec auth actionclass =
+	withPerRepoServerState' mstv su 
+		(checkAuthActionClass sec auth actionclass)
+
+withPerRepoServerState'
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> (PerRepoServerState -> Either ServerError P2P.ServerMode)
+	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
+	-> Handler a
+withPerRepoServerState' mstv su selectmode cont =
+	liftIO (getPerRepoServerState mstv su start) >>= \case
+		Just repost -> go repost
+			`finally` liftIO (atomically (done repost))
+		Nothing -> throwError err404
   where
-	lookupst mst = M.lookup (fromB64UUID su) (servedRepos mst)
+	go repost = case selectmode repost of
+		Right servermode -> cont repost servermode
+		Left servererror -> throwError servererror
+	
+	-- The state is made active in the same transaction that gets it
+	-- from the LRU, and remains active until the Handler is done.
+	--
+	-- Note that starting a P2P connection, or running an Annex action
+	-- also update the activity indicator (and so activity can continue
+	-- after the Handler).
+	--
+	-- The purpose of indicating activity so early here is to avoid a
+	-- race where the state is shutdown before the Handler starts 
+	-- to use it.
+	start = activityStart . activityIndicator
+	done = activityEnd . activityIndicator
+
+-- This has a fast path and a two slow paths. The slow paths avoid
+-- blocking the fast path for long, and only one slow path can run at
+-- a time.
+--
+-- The fast path looks up a uuid in the servedRepos, finds it in the
+-- activeRepos LRU as well, updates the LRU, and returns the state.
+--
+-- When it's not in the LRU, a slow path removes the oldest state
+-- from the LRU (when it's full), and shuts it down, waiting for
+-- anything using it to finish. Then it starts up a new state.
+--
+-- When it's not in the servedRepos, the other slow path uses updateRepos.
+getPerRepoServerState
+	:: TMVar P2PHttpServerState
+	-> B64UUID ServerSide
+	-> (PerRepoServerState -> STM ())
+	-- ^ This is run in the same transaction that updates the LRU.
+	-> IO (Maybe PerRepoServerState)
+getPerRepoServerState mstv su prepareforuse = go update
+  where
+	u = fromB64UUID su
+
+	go updateaction = 
+		findst >>= \case
+			Just (Right st) -> return (Just st)
+			Just (Left _) -> addst
+			Nothing -> updateaction
+	
+	findst = atomically $ do
+		mst <- takeTMVar mstv
+		case M.lookup u (servedRepos mst) of
+			Just r -> case takeLRU (activeRepos mst) (repoPath r) of
+				(lru, Just st) -> do
+					let !lru' = addLRU lru (repoPath r) st
+					putTMVar mstv $
+						mst { activeRepos = lru' }
+					prepareforuse st
+					return (Just (Right st))
+				(lru, Nothing) -> do
+					putTMVar mstv $ mst { activeRepos = lru }
+					return (Just (Left r))
+			Nothing -> do
+				putTMVar mstv mst
+				return Nothing
+
+	addst = serializeupdates $ \mst -> do
+		-- Check again in case we blocked while another update 
+		-- added the same repo.
+		findst >>= \case
+			Just (Right st) -> return (Just st)
+			Just (Left r) -> addst' r
+				(startPerRepoServerState mst)
+			Nothing -> return Nothing
+	
+	addst' r startst = do
+		trimlru >>= \case
+			Nothing -> noop
+			Just (oldrepopath, oldst) -> do
+				perRepoServerStateShutdown oldst
+				debug "P2P.Http" $ concat
+					[ "Deactivated repository "
+					, fromOsPath oldrepopath
+					]
+		startst r >>= \case
+			Just newst -> do
+				atomically $ do
+					mst <- takeTMVar mstv
+					let !lru' = addLRU (activeRepos mst) (repoPath r) newst
+					putTMVar mstv $ mst { activeRepos = lru' }
+					prepareforuse newst
+				debug "P2P.Http" $ concat
+					[ "Activated repository "
+					, fromOsPath (repoPath r)
+					]
+				return (Just newst)
+			Nothing -> return Nothing
+	
+	trimlru = atomically $ do
+		mst <- takeTMVar mstv
+		let (lru, oldest) = if maxActiveRepos mst >= sizeLRU (activeRepos mst)
+			then popLRU (activeRepos mst)
+			else (activeRepos mst, Nothing)
+		putTMVar mstv $ mst { activeRepos = lru }
+		return oldest
+
+	serializeupdates = bracket startupdate endupdate
+
+	startupdate = atomically $ do
+		mst <- takeTMVar mstv
+		putTMVar mstv mst
+		takeTMVar (updateSem mst)
+		return mst
+
+	endupdate mst = atomically $
+		putTMVar (updateSem mst) ()
+	
+	update = do
+		res <- serializeupdates $ \mst -> do
+			-- Check again in case we blocked while another
+			-- update added the same repo.
+			findst >>= \case
+				Just (Right st) ->
+					return (Right (Just st))
+				Just (Left r) ->
+					Right <$> addst' r
+						(startPerRepoServerState mst)
+				Nothing -> 
+					Left <$> update'
+						(servedRepos mst)
+						(updateRepos mst)
+		case res of
+			Right (Just st) -> return (Just st)
+			Right Nothing -> return Nothing
+			Left True -> go (return Nothing)
+			Left False -> return Nothing
+	
+	update' servedrepos updaterepos = do
+		debug "P2P.Http" "Rescanning repositories."
+		UpdateResult changes <- updaterepos servedrepos
+		if null changes
+			then return False
+			else do
+				updatestate changes
+				return True
+	
+	-- Remove all changed repos from the activeRepos LRU,
+	-- and stop their per-repo states. This way, deleted repos
+	-- will be forgotten about, and repos that added/changed a UUID
+	-- will have their state restarted next time used.
+	updatestate changes = do
+		oldsts <- atomically $ do
+			mst <- takeTMVar mstv
+			let !(servedrepos, changedrepos) = 
+				applychanges changes (servedRepos mst) S.empty
+			let !(lru, oldsts) = removechangedrepos []
+				(S.toList changedrepos)
+				(activeRepos mst)
+			putTMVar mstv $ mst
+				{ servedRepos = servedrepos
+				, activeRepos = lru
+				}
+			return oldsts
+		forM_ oldsts $ \(oldst, oldr) -> do
+			debug "P2P.Http" $ concat
+				[ "Rescan found a change to repository "
+				, fromOsPath (repoPath oldr)
+				]
+			-- If a changed repo is still in use, avoid
+			-- blocking waiting for shutdown. This does mean
+			-- that more than maxActiveRepos can be active,
+			-- but only when a repostory changed or was
+			-- deleted -- which is unlikely to happen to
+			-- large numbers of repositories at once.
+			void $ async $
+				perRepoServerStateShutdown oldst
+
+	applychanges [] m s = (m, s)
+	applychanges (AddedRepo u' p:cs) m s = 
+		applychanges cs (M.insert u' p m) (S.insert p s)
+	applychanges (RemovedRepo u' p:cs) m s =
+		applychanges cs (M.delete u' m) (S.insert p s)
+
+	removechangedrepos sts [] lru = (lru, sts)
+	removechangedrepos sts (r:rs) lru =
+		case takeLRU lru (repoPath r) of
+			(lru', Nothing) ->
+				removechangedrepos sts rs lru'
+			(lru', Just oldst) ->
+				removechangedrepos ((oldst, r):sts) rs lru'
+
+serverShutdownCleanup :: TMVar P2PHttpServerState -> IO ()
+serverShutdownCleanup mstv = do
+	atomically $ do
+		mst <- takeTMVar mstv
+		putTMVar mstv mst
+		takeTMVar $ updateSem mst
+	mst <- atomically $ takeTMVar mstv
+	forM_ (listLRU $ activeRepos mst) $ \(_, st) ->
+		perRepoServerStateShutdown st
 
 proxyClientNetProto :: P2PConnectionPair -> P2P.Proto a -> IO (Either P2P.ProtoFailure a)
 proxyClientNetProto conn = runNetProto
@@ -71,42 +283,123 @@ releaseLockedFilesQSem st = atomically $ do
 	n <- takeTMVar (lockedFilesQSem st)
 	putTMVar (lockedFilesQSem st) (succ n)
 
-mkP2PHttpServerState
-	:: GetServerMode
-	-> UpdateRepos
-	-> ProxyConnectionPoolSize
-	-> ClusterConcurrency
-	-> LockedFilesQSem
-	-> TMVar ProxyConnectionPool
-	-> AnnexWorkerLimit	
+data PerRepoServerStateOpts = PerRepoServerStateOpts
+	{ cpusOpt :: Maybe Cpus
+	, debugenabledOpt :: Bool
+	, debugselectorOpt :: DebugSelector
+	, getservermodeOpt :: GetServerMode
+	, maxactivereposOpt :: Int
+	, workerpoolsizeOpt :: WorkerPoolSize
+	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
+	, clusterconcurrencyOpt :: ClusterConcurrency
+	, lockedfilesqsemOpt :: LockedFilesQSem
+	, openlocksOpt :: TMVar (M.Map LockID Locker)
+	, proxypoolOpt :: TMVar ProxyConnectionPool
+	, jobscounterOpt :: JobsCounter
+	, updateReposOpt :: UpdateRepos
+	}
+
+getServedRepo :: OsPath -> Git.Repo -> IO ServedRepo
+getServedRepo repopath r = do
+	strd <- Annex.new r
+	Annex.eval strd $ do
+		u <- getUUID
+		proxies <- M.lookup u <$> getProxies
+		quiesce True
+		return $ ServedRepo
+			{ repoPath = repopath
+			, repoUUID = u
+			, repoProxies = proxies
+			}
+
+mkP2PHttpServerState :: PerRepoServerStateOpts -> [(OsPath, Git.Repo)] -> IO P2PHttpServerState
+mkP2PHttpServerState opts repos = do
+	ls <- forM repos $ \(repopath, r) -> do
+		servedrepo <- getServedRepo repopath r
+		return $ zip (servedRepoUUIDs servedrepo) (repeat servedrepo)
+	updatesem <- newTMVarIO ()
+	return $ P2PHttpServerState
+		{ servedRepos = M.fromList (concat ls)
+		, activeRepos = emptyLRU
+		, maxActiveRepos = maxactivereposOpt opts
+		, updateRepos = updateReposOpt opts
+		, updateSem = updatesem
+		, startPerRepoServerState = mkPerRepoServerState opts
+		}
+
+mkPerRepoServerState
+	:: PerRepoServerStateOpts
+	-> ServedRepo
+	-> IO (Maybe PerRepoServerState)
+mkPerRepoServerState opts servedrepo =
+	Git.Construct.checkForRepo (repoPath servedrepo)
+		>>= maybe (return Nothing) go
+  where
+	go loc = do
+		let r = Git.Construct.newFrom loc
+		(st, rd) <- Annex.new r
+		let rd' = rd 
+			{ Annex.debugenabled = debugenabledOpt opts
+			, Annex.debugselector = debugselectorOpt opts
+			}
+		Annex.eval (st, rd') $ mkPerRepoServerState' opts servedrepo
+
+mkPerRepoServerState'
+	:: PerRepoServerStateOpts
+	-> ServedRepo
+	-> Annex (Maybe PerRepoServerState)
+mkPerRepoServerState' opts servedrepo = do
+	Annex.setOutput QuietOutput
+	u <- getUUID
+	if u == NoUUID
+		then return Nothing
+		else Just
+			<$> withAnnexWorkerPool
+				(workerpoolsizeOpt opts)
+				(cpusOpt opts)
+				(debugenabledOpt opts)
+				(debugselectorOpt opts)
+				(mkPerRepoServerState'' opts servedrepo)
+
+mkPerRepoServerState''
+	:: PerRepoServerStateOpts
+	-> ServedRepo
 	-> AnnexWorkerPool
 	-> ProxyRunnerMap
-	-> Annex P2PHttpServerState
-mkP2PHttpServerState getservermode updaterepos proxyconnectionpoolsize clusterconcurrency lockedfilesqsem proxypool workerlimit workerpool proxyrunnermap = do
+	-> Annex PerRepoServerState
+mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
-	myuuid <- getUUID
-	myproxies <- M.lookup myuuid <$> getProxies
-	reqv <- liftIO newEmptyTMVarIO
-	relv <- liftIO newEmptyTMVarIO
-	endv <- liftIO newEmptyTMVarIO
-	asyncservicer <- liftIO $ async $
-		servicer myuuid myproxies reqv relv endv
-	let servinguuids = myuuid : map proxyRemoteUUID (maybe [] S.toList myproxies)
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
-	st <- liftIO $ mkPerRepoServerState 
-		(acquireconn reqv annexstate annexread)
-		workerpool annexstate annexread getservermode lockedfilesqsem
+
+	reqv <- liftIO newEmptyTMVarIO
+	endv <- liftIO newEmptyTMVarIO
+	activev <- liftIO $ newTMVarIO (0 :: Int)
+	let active = ActivityIndicator
+		{ activityStart =
+			putTMVar activev . succ =<< takeTMVar activev
+		, activityEnd =
+			putTMVar activev . pred =<< takeTMVar activev
+		}
+	
+	asyncservicer <- liftIO $ async $
+		servicer reqv active endv
+
+	branchchanges <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
-		branchCommitter st endv workerlimit workerpool
-	let endit = do
-		liftIO $ atomically $ putTMVar endv ()
-		liftIO $ wait asyncservicer
-		liftIO $ wait asynccommitter
-	return $ P2PHttpServerState
-		{ servedRepos = M.fromList $ zip servinguuids (repeat st)
-		, serverShutdownCleanup = endit
-		, updateRepos = updaterepos
+		branchCommitter branchchanges endv
+			(handlerequestannex annexstate annexread active)
+	
+	return $ PerRepoServerState 
+		{ acquireP2PConnection = acquireconn reqv annexstate annexread
+		, annexWorkerPool = workerpool
+		, getServerMode = getservermodeOpt opts
+		, openLocks = openlocksOpt opts
+		, lockedFilesQSem = lockedfilesqsemOpt opts
+		, branchChangesInProgress = branchchanges
+		, perRepoServerStateShutdown = endit activev endv asyncservicer asynccommitter annexstate annexread
+		, handleRequestAnnex = handlerequestannex annexstate annexread active
+		, activityIndicator = active
 		}
   where
 	acquireconn reqv annexstate annexread runnertype connparams = do
@@ -116,37 +409,97 @@ mkP2PHttpServerState getservermode updaterepos proxyconnectionpoolsize clusterco
 		() <- atomically $ takeTMVar ready
 		atomically $ takeTMVar respvar
 
-	servicer myuuid myproxies reqv relv endv = do
+	servicer reqv active endv = do
 		reqrel <- liftIO $
 			atomically $ 
 				(Right <$> takeTMVar reqv)
 					`orElse` 
-				(Left . Right <$> takeTMVar relv)
-					`orElse` 
-				(Left . Left <$> readTMVar endv)
+				(Left <$> readTMVar endv)
 		case reqrel of
 			Right (runnertype, annexstate, annexread, connparams, ready, respvar) -> do
-				servicereq runnertype annexstate annexread myuuid myproxies relv connparams ready
+				servicereq runnertype annexstate annexread active connparams ready
 					>>= atomically . putTMVar respvar
-				servicer myuuid myproxies reqv relv endv
-			Left (Right releaseconn) -> do
-				void $ tryNonAsync releaseconn
-				servicer myuuid myproxies reqv relv endv
-			Left (Left ()) -> return ()
+				servicer reqv active endv
+			Left () -> return ()
 	
-	servicereq runnertype annexstate annexread myuuid myproxies relv connparams ready
-		| connectionServerUUID connparams == myuuid =
-			localConnection relv connparams runner ready
+	servicereq runnertype annexstate annexread active connparams ready
+		| connectionServerUUID connparams == repoUUID servedrepo =
+			localConnection active' connparams runner ready
 		| otherwise = do
-			proxykey <- mkProxyConnectionKey connparams
+			proxykey <- mkProxyConnectionKey (repoUUID servedrepo) connparams
 				. Just <$> newUnique
-			atomically (getProxyConnectionPool proxypool proxykey) >>= \case
+			atomically (getProxyConnectionPool (proxypoolOpt opts) proxykey) >>= \case
 				Just (proxykey', conn) -> do
-					proxyrunner <- getProxyRunner proxyrunnermap proxykey'
-					proxyConnection proxyconnectionpoolsize relv connparams proxyrunner proxypool proxyrunnermap conn ready
-				Nothing -> openProxyConnection myproxies proxyrunnermap proxypool proxyconnectionpoolsize clusterconcurrency proxykey relv connparams ready
+					proxyrunner <- getProxyRunner
+						proxyrunnermap proxykey'
+					proxyConnection
+						(proxyconnectionpoolsizeOpt opts)
+						active' connparams proxyrunner
+						(proxypoolOpt opts)
+						proxyrunnermap
+						conn ready
+				Nothing -> openProxyConnection
+						(repoProxies servedrepo)
+						proxyrunnermap
+						(proxypoolOpt opts)
+						(proxyconnectionpoolsizeOpt opts)
+						(clusterconcurrencyOpt opts)
+						proxykey active'
+						connparams ready
 	  where
-		runner = annexActionRunner runnertype workerlimit workerpool annexstate annexread
+		(runner, active') = case runnertype of
+			WorkerPoolRunner ->
+				( inAnnexWorker (jobscounterOpt opts) workerpool
+				, active
+				)
+			RequestRunner ->
+				( handleRequestAnnex' annexstate annexread
+				, active
+				)
+			LockRunner ->
+				( handleRequestAnnex' annexstate annexread
+				, noactivityindication
+				)
+		noactivityindication = ActivityIndicator noop noop
+
+	handlerequestannex _ _ active WorkerPoolRunner a = 
+		bracket_
+			(atomically (activityStart active))
+			(atomically (activityEnd active)) $
+			(inAnnexWorker (jobscounterOpt opts) workerpool a)
+	handlerequestannex annexstate annexread active RequestRunner a =
+		bracket_
+			(atomically (activityStart active))
+			(atomically (activityEnd active))
+			(handleRequestAnnex' annexstate annexread a)
+	-- Locks persist even after perRepoServerStateShutdown, 
+	-- so do not indicate activity when running them.
+	handlerequestannex annexstate annexread _ LockRunner a = 
+		handleRequestAnnex' annexstate annexread a
+	
+	waitinactive activev = do
+		n <- takeTMVar activev
+		when (n > 0) $ do
+			putTMVar activev n
+			retry
+
+	endit activev endv asyncservicer asynccommitter annexstate annexread = do
+		atomically $ do
+			-- Wait for all activity to finish.
+			waitinactive activev
+			-- Stop processing connection requests.
+			putTMVar endv ()
+		
+		void $ wait asyncservicer
+		void $ wait asynccommitter
+	
+		stopIdleProxyConnectionsFor (repoUUID servedrepo)
+			(proxypoolOpt opts) proxyrunnermap
+		quiesceAllIdleAnnexWorkers workerpool
+
+		ast <- atomically $ readTMVar annexstate
+		void $ tryNonAsync $ Annex.eval (ast, annexread) $
+			quiesce False
 
 mkServerRunState :: ConnectionParams -> IO RunState
 mkServerRunState connparams = do
@@ -166,125 +519,67 @@ mkClientRunState connparams = do
 -- in a timely fashion, so that eg, soon after one client has sent a file,
 -- another client can pull the branch and see that the file is present in
 -- the server.
-changesBranch :: TMVar P2PHttpServerState -> B64UUID ServerSide -> Handler t -> Handler t
-changesBranch mstv su a = liftIO (getPerRepoServerState mstv su) >>= \case
-	Just st -> bracket_ (send st True) (send st False) a
-	Nothing -> a
+changesBranch :: PerRepoServerState -> Handler t -> Handler t
+changesBranch st = bracket_ (send True) (send False)
   where
-	send st b = liftIO $ atomically $ 
+	send b = liftIO $ atomically $ 
 		putTMVar (branchChangesInProgress st) b
 
-branchCommitter :: PerRepoServerState -> TMVar () -> AnnexWorkerLimit -> AnnexWorkerPool -> IO ()
-branchCommitter st endv workerlimit workerpool = do
+branchCommitter
+	:: TMVar Bool
+	-> TMVar ()
+	-> (AnnexActionRunner -> Annex () -> IO (Either SomeException ()))
+	-> IO ()
+branchCommitter branchchangesinprogress endv runner = do
 	idlev <- newEmptyTMVarIO
-	void $ async $ committer idlev
-	go idlev (0 :: Integer)
+	makingcommitv <- newTMVarIO ()
+	void $ async $ committer idlev makingcommitv
+	go idlev makingcommitv (0 :: Integer)
   where
-	waitchangeorend = (Right <$> takeTMVar (branchChangesInProgress st))
+	waitchangeorend = (Right <$> takeTMVar branchchangesinprogress)
 		`orElse` (Left <$> readTMVar endv)
-	go idlev n = atomically waitchangeorend >>= \case
+	go idlev makingcommitv n = atomically waitchangeorend >>= \case
 		Right True -> do
 			let !n' = succ n
 			-- Not idle.
 			void $ atomically $ tryTakeTMVar idlev
-			go idlev n'
+			go idlev makingcommitv n'
 		Right False -> do
 			let n' = pred n
 			when (n' == 0) $
 				-- Idle.
 				atomically $ writeTMVar idlev ()
-			go idlev n'
-		Left () -> return ()
+			go idlev makingcommitv n'
+		Left () -> do
+			-- Not idle.
+			void $ atomically $ tryTakeTMVar idlev
+			-- If the committer thread has already started
+			-- making a commit, wait for that to finish.
+			void $ atomically $ takeTMVar makingcommitv
 	waitidleorend idlev = 
 		(Right <$> readTMVar idlev)
 			`orElse` (Left <$> readTMVar endv)
-	committer idlev =
+	committer idlev makingcommitv =
 		-- Wait until a change has completed and it's idle.
 		atomically (waitidleorend idlev) >>= \case
 			Right () -> do
 				threadDelaySeconds (SecondsDelay 1)
-				-- Once it's been idle for a second,
-				-- commit the journalled changes.
-				atomically (tryTakeTMVar idlev) >>= \case
-					Just () -> runcommit
-					Nothing -> noop
-				committer idlev
+				stillidle <- atomically $ do
+					isidle <- isJust <$> tryTakeTMVar idlev
+					when isidle $
+						takeTMVar makingcommitv
+					return isidle
+				when stillidle $ do
+					runcommit
+					atomically $ putTMVar makingcommitv ()
+				committer idlev makingcommitv
 			Left () -> return ()
 
-	runcommit =
-		-- Use a warmed up AnnexWorker to do the commit when possible.
-		-- But, if the server is too busy, the commit still needs
-		-- to happen promptly. So avoid blocking and fall back
-		-- to running the commit using the RequestRunner Annex
-		-- state. Which then needs to be quiesced, which makes
-		-- it less efficient.
-		inAnnexWorkerNonBlocking workerlimit workerpool commit >>= \case
-			Just _ -> return ()
-			Nothing -> void $ handleRequestAnnex st $ do
-				commit
-				quiesceRequestAnnex workerlimit
+	runcommit = void $ runner RequestRunner commit
 	
 	commit = Annex.Branch.commit =<< Annex.Branch.commitMessage
 
 withP2PConnection
-	:: APIVersion v
-	=> v
-	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
-	-> B64UUID ClientSide
-	-> B64UUID ServerSide
-	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
-	-> (ConnectionParams -> ConnectionParams)
-	-> ((P2PConnectionPair, PerRepoServerState) -> Handler (Either ProtoFailure a))
-	-> Handler a
-withP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams connaction =
-	withP2PConnection' apiver runner mst cu su bypass sec auth actionclass fconnparams connaction'
-  where
-	connaction' conn = connaction conn >>= \case
-		Right r -> return r
-		Left err -> throwError $
-			err500 { errBody = encodeBL (describeProtoFailure err) }
-
-withP2PConnection'
-	:: APIVersion v
-	=> v
-	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
-	-> B64UUID ClientSide
-	-> B64UUID ServerSide
-	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
-	-> (ConnectionParams -> ConnectionParams)
-	-> ((P2PConnectionPair, PerRepoServerState) -> Handler a)
-	-> Handler a
-withP2PConnection' apiver runner mst cu su bypass sec auth actionclass fconnparams connaction = do
-	(conn, st) <- getP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams
-	connaction (conn, st)
-		`finally` liftIO (releaseP2PConnection conn)
-
-getP2PConnection
-	:: APIVersion v
-	=> v
-	-> AnnexActionRunner
-	-> TMVar P2PHttpServerState
-	-> B64UUID ClientSide
-	-> B64UUID ServerSide
-	-> [B64UUID Bypass]
-	-> IsSecure
-	-> Maybe Auth
-	-> ActionClass
-	-> (ConnectionParams -> ConnectionParams)
-	-> Handler (P2PConnectionPair, PerRepoServerState)
-getP2PConnection apiver runner mst cu su bypass sec auth actionclass fconnparams =
-	checkAuthActionClass mst su sec auth actionclass $
-		getP2PConnection' apiver runner cu su bypass fconnparams
-
-getP2PConnection'
 	:: APIVersion v
 	=> v
 	-> AnnexActionRunner
@@ -294,14 +589,51 @@ getP2PConnection'
 	-> (ConnectionParams -> ConnectionParams)
 	-> PerRepoServerState
 	-> P2P.ServerMode
-	-> Handler (P2PConnectionPair, PerRepoServerState)
-getP2PConnection' apiver runner cu su bypass fconnparams st servermode =
+	-> (P2PConnectionPair -> Handler (Either ProtoFailure a))
+	-> Handler a
+withP2PConnection apiver runner cu su bypass fconnparams st servermode connaction =
+	withP2PConnection' apiver runner cu su bypass fconnparams st servermode connaction'
+  where
+	connaction' conn = connaction conn >>= \case
+		Right v -> return v
+		Left err -> throwError $
+			err500 { errBody = encodeBL (describeProtoFailure err) }
+
+withP2PConnection'
+	:: APIVersion v
+	=> v
+	-> AnnexActionRunner
+	-> B64UUID ClientSide
+	-> B64UUID ServerSide
+	-> [B64UUID Bypass]
+	-> (ConnectionParams -> ConnectionParams)
+	-> PerRepoServerState
+	-> P2P.ServerMode
+	-> (P2PConnectionPair -> Handler a)
+	-> Handler a
+withP2PConnection' apiver runner cu su bypass fconnparams st servermode connaction = do
+	conn <- getP2PConnection apiver runner cu su bypass fconnparams st servermode
+	connaction conn
+		`finally` liftIO (releaseP2PConnection conn)
+
+getP2PConnection
+	:: APIVersion v
+	=> v
+	-> AnnexActionRunner
+	-> B64UUID ClientSide
+	-> B64UUID ServerSide
+	-> [B64UUID Bypass]
+	-> (ConnectionParams -> ConnectionParams)
+	-> PerRepoServerState
+	-> P2P.ServerMode
+	-> Handler P2PConnectionPair
+getP2PConnection apiver runner cu su bypass fconnparams st servermode =
 	liftIO (acquireP2PConnection st runner cp) >>= \case
 		Left (ConnectionFailed err) -> 
 			throwError err502 { errBody = encodeBL err }
 		Left TooManyConnections ->
 			throwError err503
-		Right v -> return (v, st)
+		Right v -> return v
   where
 	cp = fconnparams $ ConnectionParams
 		{ connectionProtocolVersion = protocolVersion apiver
@@ -313,34 +645,28 @@ getP2PConnection' apiver runner cu su bypass fconnparams st servermode =
 		}
 
 checkAuthActionClass
-	:: TMVar P2PHttpServerState
-	-> B64UUID ServerSide
-	-> IsSecure
+	:: IsSecure
 	-> Maybe Auth
 	-> ActionClass
-	-> (PerRepoServerState -> P2P.ServerMode -> Handler a)
-	-> Handler a
-checkAuthActionClass mstv su sec auth actionclass go =
-	liftIO (getPerRepoServerState mstv su) >>= \case
-		Just st -> select st
-		Nothing -> throwError err404
+	-> PerRepoServerState
+	-> Either ServerError P2P.ServerMode
+checkAuthActionClass sec auth actionclass st = case (sm, actionclass) of
+	(ServerMode { serverMode = P2P.ServeReadWrite }, _) ->
+		Right P2P.ServeReadWrite
+	(ServerMode { unauthenticatedLockingAllowed = True }, LockAction) ->
+		Right P2P.ServeReadOnly
+	(ServerMode { serverMode = P2P.ServeAppendOnly }, RemoveAction) -> 
+		Left $ forbiddenWithoutAuth sm
+	(ServerMode { serverMode = P2P.ServeAppendOnly }, _) ->
+		Right P2P.ServeAppendOnly
+	(ServerMode { serverMode = P2P.ServeReadOnly }, ReadAction) ->
+		Right P2P.ServeReadOnly
+	(ServerMode { serverMode = P2P.ServeReadOnly }, _) -> 
+		Left $ forbiddenWithoutAuth sm
+	(CannotServeRequests, _) -> 
+		Left basicAuthRequired
   where
-	select st = case (sm, actionclass) of
-		(ServerMode { serverMode = P2P.ServeReadWrite }, _) ->
-			go st P2P.ServeReadWrite
-		(ServerMode { unauthenticatedLockingAllowed = True }, LockAction) ->
-			go st P2P.ServeReadOnly
-		(ServerMode { serverMode = P2P.ServeAppendOnly }, RemoveAction) -> 
-			throwError $ forbiddenWithoutAuth sm
-		(ServerMode { serverMode = P2P.ServeAppendOnly }, _) ->
-			go st P2P.ServeAppendOnly
-		(ServerMode { serverMode = P2P.ServeReadOnly }, ReadAction) ->
-			go st P2P.ServeReadOnly
-		(ServerMode { serverMode = P2P.ServeReadOnly }, _) -> 
-			throwError $ forbiddenWithoutAuth sm
-		(CannotServeRequests, _) -> throwError basicAuthRequired
-	  where
-		sm = getServerMode st sec auth
+	sm = getServerMode st sec auth
 
 forbiddenAction :: ServerError
 forbiddenAction = err403

@@ -5,6 +5,8 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
+{-# LANGUAGE RankNTypes #-}
+
 module P2P.Http.Types.Internal where
 
 import Annex.Common
@@ -14,55 +16,51 @@ import qualified P2P.Protocol as P2P
 import P2P.IO
 import Types.WorkerPool
 import qualified P2P.Proxy as Proxy
+import Logs.Proxy (Proxy, proxyRemoteUUID)
 import Utility.LRU
 
 import Servant (IsSecure)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
 
 data P2PHttpServerState = P2PHttpServerState
-	{ servedRepos :: M.Map UUID PerRepoServerState
-	, serverShutdownCleanup :: IO ()
+	{ servedRepos :: M.Map UUID ServedRepo
+	, activeRepos :: LRU OsPath PerRepoServerState
+	, maxActiveRepos :: Int
 	, updateRepos :: UpdateRepos
+	, updateSem :: TMVar ()
+	, startPerRepoServerState :: ServedRepo -> IO (Maybe PerRepoServerState)
 	}
+	
+data ServedRepo = ServedRepo
+	{ repoPath :: OsPath
+	, repoUUID :: UUID
+	, repoProxies :: Maybe (S.Set Proxy)
+	}
+	deriving (Eq, Ord)
 
-type UpdateRepos = P2PHttpServerState -> IO P2PHttpServerState
-
-instance Monoid P2PHttpServerState where
-	mempty = P2PHttpServerState
-		{ servedRepos = mempty
-		, serverShutdownCleanup = noop
-		, updateRepos = const mempty
-		}
-
-instance Semigroup P2PHttpServerState where
-	a <> b = P2PHttpServerState
-		{ servedRepos = servedRepos a <> servedRepos b
-		, serverShutdownCleanup = do
-			serverShutdownCleanup a
-			serverShutdownCleanup b
-		, updateRepos = \st -> do
-			a' <- updateRepos a st
-			b' <- updateRepos b st
-			return (a' <> b')
-		}
+servedRepoUUIDs :: ServedRepo -> [UUID]
+servedRepoUUIDs r = repoUUID r 
+	: map proxyRemoteUUID (maybe [] S.toList (repoProxies r))
 
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
 	, annexWorkerPool :: AnnexWorkerPool
-	, annexState :: TMVar Annex.AnnexState
-	, annexRead :: Annex.AnnexRead
 	, getServerMode :: GetServerMode
 	, openLocks :: TMVar (M.Map LockID Locker)
 	, lockedFilesQSem :: LockedFilesQSem
 	, branchChangesInProgress :: TMVar Bool
+	, perRepoServerStateShutdown :: IO ()
+	, handleRequestAnnex :: forall a. AnnexActionRunner -> Annex a -> IO (Either SomeException a)
+	, activityIndicator :: ActivityIndicator
 	}
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
 
-type AnnexWorkerPool = TMVar (WorkerPool (AnnexWorker, Unique))
+type AnnexWorkerPool = TMVar (WorkerPool AnnexWorker)
 
 type GetServerMode = IsSecure -> Maybe Auth -> ServerMode
 
@@ -78,17 +76,6 @@ data ServerMode
 		, authenticationAllowed :: Bool
 		}
 	| CannotServeRequests
-
-mkPerRepoServerState :: AcquireP2PConnection -> AnnexWorkerPool -> TMVar Annex.AnnexState -> Annex.AnnexRead -> GetServerMode -> LockedFilesQSem -> IO PerRepoServerState
-mkPerRepoServerState acquireconn annexworkerpool annexstate annexread getservermode lockedfilesqsem = PerRepoServerState
-	<$> pure acquireconn
-	<*> pure annexworkerpool
-	<*> pure annexstate
-	<*> pure annexread
-	<*> pure getservermode
-	<*> newTMVarIO mempty
-	<*> pure lockedfilesqsem
-	<*> newEmptyTMVarIO
 
 data ActionClass = ReadAction | WriteAction | RemoveAction | LockAction
 	deriving (Eq)
@@ -138,12 +125,23 @@ data Locker = Locker
 
 data AnnexActionRunner
 	-- Number of concurrent Annex actions is bounded by the size of the 
-	-- worker pool
+	-- worker pool, and the PerRepoServerState cannot shut down while
+	-- the action is running.
 	= WorkerPoolRunner
-	-- When using this, must enforce bounds first
+	-- When using this, must enforce bounds first. Typically used in
+	-- conjunction with a WorkerPoolRunner.
 	| RequestRunner
+	-- Used for locking, which enforces its own bounds.
+	-- This allows the  PerRepoServerState to shut down while 
+	-- an Annex action is still running.
+	| LockRunner
 
--- | Each call makes a new AnnexWorker state.
+data ActivityIndicator = ActivityIndicator
+	{ activityStart :: STM ()
+	, activityEnd :: STM ()
+	}
+
+-- | Each call makes a new independent AnnexWorker state.
 type AnnexWorkerMaker = IO AnnexWorker
 
 type ProxyRunnerMap = TMVar (AnnexWorkerMaker, M.Map ProxyConnectionKey ProxyRunner)
@@ -158,22 +156,34 @@ mkProxyConnectionPool = newTMVarIO emptyLRU
 type ProxyConnectionPoolSize = Int
 
 -- A key that can be used to look up a ProxyConnection.
--- The Unique allows storing multiple otherwise identical ones in a LRU.
-type ProxyConnectionKey =
-	( (UUID, UUID, [UUID], P2P.ProtocolVersion)
-	, Maybe Unique
-	)
+data BaseProxyConnectionKey = BaseProxyConnectionKey
+	{ proxyConnectionRepoUUID :: UUID
+	-- ^ The repository that is serving the proxy connection.
+	, proxyConnectionUUID :: UUID
+	-- ^ The UUID that is being proxied.
+	, proxyConnectionClientUUID :: UUID
+	, proxyConnectionBypass :: [UUID]
+	, proxyProtocolVersion :: P2P.ProtocolVersion
+	}
+	deriving (Eq, Ord)
 
-mkProxyConnectionKey :: ConnectionParams -> Maybe Unique -> ProxyConnectionKey
-mkProxyConnectionKey connparams unique =
-	(
-		( connectionServerUUID connparams
-		, connectionClientUUID connparams
-		, connectionBypass connparams
-		, connectionProtocolVersion connparams
-		)
-	, unique
-	)
+-- The Unique allows storing multiple otherwise identical ones
+-- in a LRU. 
+--
+-- The order is important; this allows using Data.Map.lookupGE
+-- with a BaseProxyConnectionKey.
+type ProxyConnectionKey = (BaseProxyConnectionKey, Maybe Unique)
+
+mkProxyConnectionKey :: UUID -> ConnectionParams -> Maybe Unique -> ProxyConnectionKey
+mkProxyConnectionKey repouuid connparams unique = (k, unique)
+  where
+	k = BaseProxyConnectionKey
+		{ proxyConnectionRepoUUID = repouuid
+		, proxyConnectionUUID = connectionServerUUID connparams
+		, proxyConnectionClientUUID = connectionClientUUID connparams
+		, proxyConnectionBypass = connectionBypass connparams
+		, proxyProtocolVersion = connectionProtocolVersion connparams
+		}
 
 data ProxyConnection = ProxyConnection
 	{ proxyConnectionRemoteUUID :: UUID
@@ -189,3 +199,17 @@ instance Show ProxyConnection where
 		, show (proxyConnectionRemoteUUID pc)
 		]
 
+-- Finds new and changed repositories for the server to serve.
+-- The input is the current map of repositories that is being served.
+type UpdateRepos = M.Map UUID ServedRepo -> IO UpdateResult
+
+newtype UpdateResult = UpdateResult [RepoChange]
+
+data RepoChange
+	= AddedRepo UUID ServedRepo
+	-- ^ This can be the addition of a new repo, a repo being replaced
+	-- with a new one with a different UUID, or the addition of a
+	-- new proxy to an existing repo.
+	| RemovedRepo UUID ServedRepo
+	-- ^ This can be the removal of a repo, or the removal of a proxy
+	-- from a repo.
