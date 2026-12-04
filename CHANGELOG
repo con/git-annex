@@ -1,21 +1,21 @@
 git-annex (10.20261114) UNRELEASED; urgency=medium
 
-  * p2phttp: Fix some bugs with flushing of idle proxy connections.
-  * p2phttp: Fix failure to flush a proxy connection after a failed lock.
+  * p2phttp: Change --jobs to be the total number of concurrent jobs
+    across all repositories being served, rather than the old behavior
+    of being the number of jobs per repository.
   * p2phttp: When serving multiple repositories with --directory,
     --proxyconnections is the total number of connections to keep open,
     across all repositories, rather than the old behavior of keeping
     up to that many connections open per repository.
-  * p2phttp: Change --jobs to be the total number of concurrent jobs
-    across all repositories being served, rather than the old behavior
-    of being the number of jobs per repository.
-  * p2phttp: Default to --jobs=cpus.
   * p2phttp: New --activerepositories option allows serving a large
     number of repositories without using too much memory.
   * p2phttp: New --workerpool option for tuning the size of the
     worker pools of active repositories.
-  * p2phttp: --debug and --debugfilter work when using --directory.
   * p2phttp: Added --serverlog option.
+  * p2phttp: Default to --jobs=cpus.
+  * p2phttp: Fix some bugs with flushing of idle proxy connections.
+  * p2phttp: Fix failure to flush a proxy connection after a failed lock.
+  * p2phttp: --debug and --debugfilter work when using --directory.
   * Filter out any control characters from debug output.
   * Renamed Memory build flag to OldCrypton.
 
