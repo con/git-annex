@@ -7,4 +7,14 @@ This seems likely to be thunking due to laziness.
 
 I reproduced it at least back to version 10.20261026. --[[Joey]]
 
-> I've fixed some, but not all yet.
+> I've fixed all the laziness leaks, now.
+>
+> The only remaining growth when profiling with `-hy` is STACK.
+> Which may indicate a thread leak? 
+> 
+> I made p2phttp periodically output the number of running threads,
+> and indeed it is slowly going up, in a jagged way that matches the
+> memory use.
+> 
+> Next step seems to be to label threads.
+> <https://kazu-yamamoto.hatenablog.jp/entry/2024/11/20/160218>
