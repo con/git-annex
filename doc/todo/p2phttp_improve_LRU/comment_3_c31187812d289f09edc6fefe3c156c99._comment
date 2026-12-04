@@ -1,0 +1,16 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 3"""
+ date="2026-12-04T16:08:56Z"
+ content="""
+This is only a concern when --jobs is larger than  --activerepositories.
+There have to be enough jobs running to max out --activerepositories.
+The default is for --activerepositories to be larger than --jobs.
+
+So, any fix for this needs to be simple enough and low resource use enough
+to justify only improving that edge case. Otherwise forcing
+--activerepositories to be >= --jobs would be another way to solve this.
+
+You know what... Let's just force that! Then we never have to worry about
+the shutdown getting stuck waiting on another request to finish.
+"""]]

@@ -348,7 +348,7 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	openlocks <- liftIO $ newTMVarIO mempty
 	proxypool <- mkProxyConnectionPool
-	return $ PerRepoServerStateOpts
+	let opts = PerRepoServerStateOpts
 		{ cpusOpt = cpusOption o
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
@@ -368,6 +368,8 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 		, jobscounterOpt = jobscounter
 		, updateReposOpt = updaterepos
 		}
+	verifyPerRepoServerStateOpts opts
+	return opts
 
 noUpdateRepos :: UpdateRepos
 noUpdateRepos _ = return (UpdateResult [])

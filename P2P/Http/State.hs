@@ -141,6 +141,10 @@ getPerRepoServerState mstv su prepareforuse = go update
 		trimlru >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
+				-- If maxActiveRepos is less than --jobs,
+				-- this could block until another request
+				-- finished. That's why that configuration
+				-- is not allowed.
 				perRepoServerStateShutdown oldst
 				debug "P2P.Http" $ concat
 					[ "Deactivated repository "
@@ -298,6 +302,20 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, jobscounterOpt :: JobsCounter
 	, updateReposOpt :: UpdateRepos
 	}
+
+verifyPerRepoServerStateOpts :: PerRepoServerStateOpts -> IO ()
+verifyPerRepoServerStateOpts opts
+	| maxactivereposOpt opts < njobs = giveup $ concat
+			[ "The number of active repositories ("
+			, show (maxactivereposOpt opts)
+			, ") is not allowed to be smaller than the number "
+			, "of jobs ("
+			, show njobs
+			, ")"
+			]
+	| otherwise = noop
+  where
+	njobs = sizeJobsCounter (jobscounterOpt opts)
 
 getServedRepo :: OsPath -> Git.Repo -> IO ServedRepo
 getServedRepo repopath r = do

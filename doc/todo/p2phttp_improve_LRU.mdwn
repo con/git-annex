@@ -9,3 +9,5 @@ Here's how: Make activityEnd check if the PerRepoServerState is now idle.
 If so, move it from its current position in the LRU to the end of the
 LRU. So popLRU will always yield a state that is inactive. Unless every
 repo in it is active. --[[Joey]]
+
+> [[done]]

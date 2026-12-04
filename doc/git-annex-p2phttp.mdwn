@@ -85,12 +85,10 @@ convenient way to download the content of any key, by using the path
   resources, so this is useful when using --directory to serve large
   numbers of repositories.
 
-  It's best for this to be higher than the number of jobs. Otherwise a
-  request for a repository that is not active can block until
-  another request finishes.
-
   Activating a repository takes a bit of work, so a higher number will
   be better, if there are enough resouces.
+  
+  This must be at least as large as the number of --jobs.
 
   The default is twice the number of jobs.
 
