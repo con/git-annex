@@ -5,6 +5,8 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
+{-# LANGUAGE BangPatterns #-}
+
 module Annex.Concurrent (
 	module Annex.Concurrent,
 	module Annex.Concurrent.Utility
@@ -117,4 +119,6 @@ mergeState st = do
 	forM_ (M.toList $ Annex.cleanupactions st) $
 		uncurry addCleanupAction
 	Annex.Queue.mergeFrom st
-	changeState $ \s -> s { errcounter = errcounter s + errcounter st }
+	changeState $ \s -> 
+		let !n = errcounter s + errcounter st
+		in s { errcounter = n }
