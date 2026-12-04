@@ -19,6 +19,7 @@ import Logs
 import qualified Git
 
 import Control.Concurrent
+import Control.DeepSeq
 import qualified Data.ByteString.Lazy as L
 
 getState :: Annex BranchState
@@ -141,7 +142,7 @@ getCache file state = go (cachedFileContents state)
 
 invalidateCache :: OsPath -> Annex ()
 invalidateCache f = changeState $ \s -> 
-	let !l = filter (\(f', _) -> f' /= f)
+	let !l = force $ filter (\(f', _) -> f' /= f)
 		(cachedFileContents s)
 	in s { cachedFileContents = l }
 
