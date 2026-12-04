@@ -81,6 +81,8 @@ A plan to fix this:
 
 Implementation is in the `p2phttp_jobs_scaling` branch. --[[Joey]]
 
+> [[merged|done]] --[[Joey]]
+
 See also: [[p2phttp_improve_LRU]] for an improvement to this that I have
 deferred until later.
 
