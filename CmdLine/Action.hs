@@ -304,7 +304,7 @@ ensureOnlyActionOn k a = debugLocks $
 				Nothing -> do
 					writeTVar tv $! M.insert k mytid m
 					return $ liftIO $ atomically $
-						modifyTVar tv $ M.delete k
+						modifyTVar tv $! M.delete k
 
 checkSizeLimit :: Maybe (TVar Integer) -> StartMessage -> Annex () -> Annex ()
 checkSizeLimit Nothing _ a = a

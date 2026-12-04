@@ -27,7 +27,7 @@ module Annex.CatFile (
 ) where
 
 import qualified Data.ByteString.Lazy as L
-import qualified Data.Map as M
+import qualified Data.Map.Strict as M
 import System.PosixCompat.Types
 import Control.Concurrent.STM
 

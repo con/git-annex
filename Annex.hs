@@ -376,7 +376,8 @@ setField field value = changeState $ \st ->
 {- Adds a cleanup action to perform. -}
 addCleanupAction :: CleanupAction -> Annex () -> Annex ()
 addCleanupAction k a = changeState $ \st ->
-	st { cleanupactions = M.insert k a $ cleanupactions st }
+	let !l = M.insert k a $ cleanupactions st
+	in st { cleanupactions = l }
 
 {- Sets the type of output to emit. -}
 setOutput :: OutputType -> Annex ()
