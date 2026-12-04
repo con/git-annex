@@ -1,0 +1,8 @@
+`git-annex p2phttp` leaks memory under load. 
+
+Eg, in a repository with 1000 files, run a loop that moves them to origin
+and back, with -J10. Leaks at a consistent rate.
+
+This seems likely to be thunking due to laziness.
+
+I reproduced it at least back to version 10.20261026. --[[Joey]]
