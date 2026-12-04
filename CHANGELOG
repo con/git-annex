@@ -1,6 +1,6 @@
 git-annex (10.20261114) UNRELEASED; urgency=medium
 
-  * p2phttp: Fix flushing of idle proxy connections.
+  * p2phttp: Fix some bugs with flushing of idle proxy connections.
   * p2phttp: Fix failure to flush a proxy connection after a failed lock.
   * p2phttp: When serving multiple repositories with --directory,
     --proxyconnections is the total number of connections to keep open,
