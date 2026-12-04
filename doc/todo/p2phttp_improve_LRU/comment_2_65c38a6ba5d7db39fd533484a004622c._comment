@@ -1,0 +1,15 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 2"""
+ date="2026-12-04T15:29:55Z"
+ content="""
+It's better to take an inactive state, even one that was recently used,
+than to wait to shutdown an active state.
+
+So, have a set that holds recently inactivated states.
+Remove states from it when they become active again, and when they get
+removed from the main LRU.
+
+Then, if the set is not empty, can just take any state from the set,
+rather than popLRU, and shutdown will be guaranteed to be fast.
+"""]]

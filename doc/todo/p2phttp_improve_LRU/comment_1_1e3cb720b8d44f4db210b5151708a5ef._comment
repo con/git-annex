@@ -9,18 +9,4 @@ states at the end of the LRU.
 So it would be the next thing popped off the LRU when an active repository
 state needs to be shut down. Rather than a long-inactive state which has
 migrated to the middle of the LRU.
-
-I do think it would be good to find a way to avoid waiting to shut down a
-repository state, when there are other states in the LRU that are not
-currently active.
-
-Checking if the state popped off the LRU is active, and re-adding it to the
-front of the LRU would be one way. And recursing. Of course every state
-in the LRU might be active.
-
-Another approach: Shut down the popped state. But while waiting
-for the shutdown to finish, check if any other states go inactive.
-If so, put the state that is shutting down back in the LRU, and use the
-inactive state instead. (This would need some fixes to avoid trying to use
-a state that is in the middle of shutting down.)
 """]]
