@@ -29,6 +29,8 @@ This should include
   history to wipe out the encrypted symmetric key, and replacing it
   with a symmetric key encrypted using a non-broken method would
   let the user keep using the encrypted special remote securely, so long
-  as every clone of the git repo can be updated, and all old backups removed.
+  as every clone of the git repo can be updated, and all old backups removed,
+  and so long as an attacker didn't record encrypted git traffic and
+  is now able to decrypt those recordings.
 
 --[[Joey]]
