@@ -279,13 +279,15 @@ consumeLockedFilesQSem st = atomically $ do
 			putTMVar (lockedFilesQSem st) n
 			return False
 		else do
-			putTMVar (lockedFilesQSem st) (pred n)
+			let !n' = pred n
+			putTMVar (lockedFilesQSem st) n'
 			return True
 
 releaseLockedFilesQSem :: PerRepoServerState -> IO ()
 releaseLockedFilesQSem st = atomically $ do
 	n <- takeTMVar (lockedFilesQSem st)
-	putTMVar (lockedFilesQSem st) (succ n)
+	let !n' = succ n
+	putTMVar (lockedFilesQSem st) n'
 
 data PerRepoServerStateOpts = PerRepoServerStateOpts
 	{ cpusOpt :: Maybe Cpus
@@ -394,10 +396,14 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	endv <- liftIO newEmptyTMVarIO
 	activev <- liftIO $ newTMVarIO (0 :: Int)
 	let active = ActivityIndicator
-		{ activityStart =
-			putTMVar activev . succ =<< takeTMVar activev
-		, activityEnd =
-			putTMVar activev . pred =<< takeTMVar activev
+		{ activityStart = do
+			n <- takeTMVar activev
+			let !n' = succ n
+			putTMVar activev n'
+		, activityEnd = do
+			n <- takeTMVar activev
+			let !n' = pred n
+			putTMVar activev n'
 		}
 	
 	asyncservicer <- liftIO $ async $
