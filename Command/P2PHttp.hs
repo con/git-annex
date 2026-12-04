@@ -353,14 +353,14 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
 		, getservermodeOpt = mkGetServerMode authenv o
-		, maxactivereposOpt = 
+		, maxactivereposOpt = max 1 $
 			fromMaybe (sizeJobsCounter jobscounter * 2) $
 				maxActiveReposOption o
 		, workerpoolsizeOpt =
 			mkWorkerPoolSize (workerPoolSizeOption o) (jobsOption o)
-		, proxyconnectionpoolsizeOpt = 
+		, proxyconnectionpoolsizeOpt = max 1 $
 			fromMaybe 1 $ proxyConnectionsOption o
-		, clusterconcurrencyOpt =
+		, clusterconcurrencyOpt = max 1 $
 			fromMaybe 1 $ clusterJobsOption o
 		, lockedfilesqsemOpt = lockedfilesqsem
 		, openlocksOpt = openlocks
