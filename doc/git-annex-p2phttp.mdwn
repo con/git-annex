@@ -85,13 +85,14 @@ convenient way to download the content of any key, by using the path
   resources, so this is useful when using --directory to serve large
   numbers of repositories.
 
-  The downside of setting this to less than the total number of
-  repositories served is that, when a request comes in for a repository
-  that was not recently active, more work has to be done to prepare
-  to serve it. Also, the server may need to block new requests from
-  being processed while waiting for activate the repository.
+  It's best for this to be higher than the number of jobs. Otherwise a
+  request for a repository that is not active can block until
+  another request finishes.
 
-  The default is 100.
+  Activating a repository takes a bit of work, so a higher number will
+  be better, if there are enough resouces.
+
+  The default is twice the number of jobs.
 
 * `--workerpool=N`
 

@@ -354,7 +354,8 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 		, debugselectorOpt = debugselector
 		, getservermodeOpt = mkGetServerMode authenv o
 		, maxactivereposOpt = 
-			fromMaybe 100 $ maxActiveReposOption o
+			fromMaybe (sizeJobsCounter jobscounter * 2) $
+				maxActiveReposOption o
 		, workerpoolsizeOpt =
 			mkWorkerPoolSize (workerPoolSizeOption o) (jobsOption o)
 		, proxyconnectionpoolsizeOpt = 

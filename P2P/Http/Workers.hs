@@ -120,20 +120,23 @@ inAnnexWorker' jobscounter poolv annexaction (workerstrd, workerstage) = do
 
 	return res
 
-newtype JobsCounter = JobsCounter QSem
+data JobsCounter = JobsCounter QSem Int
+
+sizeJobsCounter :: JobsCounter -> Int
+sizeJobsCounter (JobsCounter _ n) = n
 
 mkJobsCounter :: Concurrency -> IO JobsCounter
 mkJobsCounter c = do
-	numjobs <- case c of
+	numjobs <- min 1 <$> case c of
 		Concurrent n -> pure n
 		ConcurrentPerCpu -> getNumProcessors
 		-- NonConcurrent means the user has not specified,
 		-- default to one job per CPU.
 		NonConcurrent -> getNumProcessors
-	JobsCounter <$> newQSem (min 1 numjobs)
+	JobsCounter <$> newQSem numjobs <*> pure numjobs
 
 runJob :: JobsCounter -> IO a -> IO a
-runJob (JobsCounter qsem) = bracket_ (waitQSem qsem) (signalQSem qsem)
+runJob (JobsCounter qsem _) = bracket_ (waitQSem qsem) (signalQSem qsem)
 
 handleRequestAnnex' :: TMVar Annex.AnnexState -> Annex.AnnexRead -> Annex a -> IO (Either SomeException a)
 handleRequestAnnex' stv rd a = do
