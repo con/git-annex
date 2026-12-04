@@ -166,7 +166,7 @@ getPerRepoServerState mstv su prepareforuse = go update
 	
 	trimlru = atomically $ do
 		mst <- takeTMVar mstv
-		let (lru, oldest) = if maxActiveRepos mst >= sizeLRU (activeRepos mst)
+		let (lru, oldest) = if sizeLRU (activeRepos mst) >= maxActiveRepos mst
 			then popLRU (activeRepos mst)
 			else (activeRepos mst, Nothing)
 		putTMVar mstv $ mst { activeRepos = lru }
