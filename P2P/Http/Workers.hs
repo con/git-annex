@@ -127,7 +127,7 @@ sizeJobsCounter (JobsCounter _ n) = n
 
 mkJobsCounter :: Concurrency -> IO JobsCounter
 mkJobsCounter c = do
-	numjobs <- min 1 <$> case c of
+	numjobs <- max 1 <$> case c of
 		Concurrent n -> pure n
 		ConcurrentPerCpu -> getNumProcessors
 		-- NonConcurrent means the user has not specified,
