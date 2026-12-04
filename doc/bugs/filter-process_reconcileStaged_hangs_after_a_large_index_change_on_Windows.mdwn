@@ -1,0 +1,225 @@
+(AI generated) This report and the patch below were written with an AI assistant. Everything in them was checked by running it: the hang, the patched build and the timings come from real runs on my machine, as described.
+
+### Please describe the problem.
+
+On Windows, in an adjusted unlocked repository (`annex.thin=true`; `annex.crippledfilesystem=true` set by `git annex init`), a `git status` after the index changes about 40,000 annexed paths at once never finishes.
+
+The `git-annex filter-process` that git starts runs reconcileStaged. It takes `.git/annex/keysdb.lck`, and its children then stop with no CPU and no I/O:
+
+    git-annex filter-process                                   (cpu 2.3 s after 47 min)
+      git cat-file --batch                                     (cpu 0)
+      git cat-file --batch-check=%(objectname) %(objecttype) %(objectsize) --buffer   (cpu 0.2 s)
+      git cat-file --batch=%(objectname) %(objecttype) %(objectsize) --buffer         (cpu 1.7 s)
+      git -c filter.annex.smudge= -c filter.annex.clean= -c filter.annex.process= -c diff.external= diff 1d0fb0d923f2c05096153b2eaf6ac3c3cd23c84b --staged --raw -z --no-abbrev -G/annex/objects/ --no-renames --ignore-submodules=all --no-textconv --no-ext-diff   (cpu 0.7 s)
+
+All five processes stay alive and idle. Every later command that goes through the filter waits behind the lock: another `git status`, `git stash apply`, `git mv`. With `annex.debug=true`, a second `git status` prints only this before it hangs, and never reaches `reconcileStaged start`:
+
+    (Utility.Process) process [...] read: git [...,"show-ref","git-annex"]
+    (Utility.Process) process [...] done ExitSuccess
+    (Utility.Process) process [...] read: git [...,"show-ref","--hash","refs/heads/git-annex"]
+    (Utility.Process) process [...] done ExitSuccess
+    (Utility.Process) process [...] chat: git [...,"cat-file","--batch"]
+
+`git annex info --fast .` and `git annex lookupkey` keep working while the lock is held.
+
+What I found by watching a live hang:
+
+1. `git status` keeps the file it is cleaning open while it waits for the filter's reply (`handle64` shows the git process holding `b\d0\f0.bin`).
+2. That clean request opens the keys db, so reconcileStaged runs. Its first `reconcilepointerfile` call is for that same file, because the object is present and the work tree file is still a pointer. `populatePointerFile` then fails, since Windows will not replace a file that another process has open. `.git/annex/othertmp` was modified the minute the hang started, and the file is still the pointer.
+3. That exception unwinds `catstream` in `Database/Keys.hs` while the thread feeding `git cat-file --batch-check` is blocked writing to a full pipe. The `--batch` cat-file is closed, so nothing reads `--batch-check`'s output any more. The feeder never returns, and the `hClose` of the handle it holds blocks too. So the command hangs with `keysdb.lck` held, and the exception is never shown.
+
+With a small diff the pipes never fill, which is why only a large change hangs.
+
+The patch at the end makes a failure to populate or depopulate a work tree file a warning in reconcileStaged. It also drains the rest of the cat-file output before rethrowing any other exception from the per-file action, so that case fails instead of hanging. It merges cleanly with master as of 2026-12-03. I have not run git-annex's own test suite on it.
+
+I built it on Windows (GHC 9.10.3) and compared it with its parent commit, built with the same flags, on the same repository:
+
+* parent commit: `git status` hung; stopped after 240 s, no output
+* patched: `git status` finishes, with one warning, about the file git holds open
+
+The warning is:
+
+    unable to update ".\\b/d0/f0.bin" (.git\annex\othertmp\t.0\t: renamePath:MoveFileEx [...] permission denied (Access is denied.))
+
+The patched `git status` is slow, because it fills in 40,000 pointer files: a first try was stopped at 540 s with 26,060 of them done, and a second try finished in 985 s. It also printed `error: short read while indexing` for, and listed as modified, each file filled in while it ran. A second `git status` is clean and prints nothing. The next `git annex info` moves `refs/annex/last-index` to the new tree and fills in the one skipped file.
+
+The same thing happened first in a real repository, straight after a commit that changed about 40,000 files. A fresh keys database did not help there.
+
+### What steps will reproduce the problem?
+
+These are the PowerShell 7 commands that were run, in order. The only changes are the repository path, and `$one` and `$two` in place of the two commit ids typed by hand. `git status` was also run after the second commit and again after the reset; both finished, as described below.
+
+    $r = 'C:\path\to\repro'
+    New-Item -ItemType Directory -Force "$r\a" | Out-Null
+    Set-Location $r
+    git init -q -b master
+    git annex init repro
+    git config annex.largefiles anything
+    git config annex.thin true
+    # 40,000 small files in 40 directories
+    for ($i = 0; $i -lt 40000; $i++) {
+        $d = "$r\a\d$([math]::Floor($i / 1000))"
+        if ($i % 1000 -eq 0) { [IO.Directory]::CreateDirectory($d) | Out-Null }
+        [IO.File]::WriteAllText("$d\f$i.bin", "content $i`n")
+    }
+    git annex add --quiet .
+    git commit -q -m one
+    $one = git rev-parse HEAD
+    git mv a b
+    git commit -q -m 'rename a to b'
+    $two = git rev-parse HEAD
+    git reset -q --hard $one
+    # Switch the index to the renamed tree without touching the filters, then
+    # move the work tree to match, so the next status has to reconcile 40k changes.
+    git -c filter.annex.process= -c filter.annex.smudge= -c filter.annex.clean= read-tree $two
+    Move-Item a b
+    git update-ref HEAD $two
+    git --no-optional-locks status --porcelain    # never finishes
+
+On this machine the setup is slow: the add took 72 min and the commit 18 min. The hang itself starts within a minute of `git status`.
+
+Plain `git mv a b` followed by a commit does not hang (99 s), and neither does `git reset --hard` across the rename (602 s, then a 15 s status). The hang needs the first reconcile to see the whole 40k-path staged diff at once.
+
+A one-file version of the same steps completes normally, and the debug log shows the whole reconcile.
+
+### What version of git-annex are you using? On what operating system?
+
+    git-annex version: 10.20261113-gdc2c665d0f2661b7c53d7c1d45c868512c9bc945
+    build flags: Assistant Webapp TorrentParser MagicMime Benchmark Feeds Testsuite S3 WebDAV Servant Botan OsPath Blake3 XXH3 TastyTap
+    git version 2.56.1.windows.1
+    Windows 11 Pro 10.0.26300, NTFS
+
+The original repository showed the same hang on git-annex 10.20261021 and git 2.56.0.
+
+### Please provide any additional information below.
+
+Branch `adjusted/master(unlocked)`. Local config after `git annex init`: `annex.crippledfilesystem=true`, `annex.version=10`, `annex.thin=true`, `annex.largefiles=anything`.
+
+The patch:
+
+    From df2028cbab3c3049c953b6253eda0454b9338a62 Mon Sep 17 00:00:00 2001
+    From: Michael Naumov <mnaoumov@gmail.com>
+    Date: Mon, 23 Nov 2026 03:43:40 -0600
+    Subject: [PATCH] fix reconcileStaged hang when updating a work tree file fails
+    
+    On Windows, git status runs the clean filter on a file while keeping
+    that file open. When the index had changed a lot, reconcileStaged
+    then tried to populate that same file, and replacing it failed,
+    because a file that another process has open cannot be replaced there.
+    
+    That exception unwound catstream while the thread feeding
+    git cat-file --batch-check was blocked writing to a full pipe. Since
+    nothing read from cat-file any more, the feeder never got unblocked,
+    and closing the handle it held the lock of blocked too. So git status
+    hung forever, with the keys db lock held, and the exception was never
+    displayed.
+    
+    Now a failure to populate or depopulate a work tree file is a warning
+    rather than stopping reconcileStaged. And if an action on a file fails
+    for any other reason, the rest of the cat-file output is drained before
+    the exception is rethrown, so it fails rather than hanging.
+    ---
+     CHANGELOG        |  3 +++
+     Database/Keys.hs | 48 +++++++++++++++++++++++++++++++++++++-----------
+     2 files changed, 40 insertions(+), 11 deletions(-)
+    
+    diff --git a/CHANGELOG b/CHANGELOG
+    index 1addf3d3b4..441c80d3d2 100644
+    --- a/CHANGELOG
+    +++ b/CHANGELOG
+    @@ -7,6 +7,9 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
+         across all repositories, rather than the old behavior of keeping
+         up to that many connections open per repository.
+       * Renamed Memory build flag to OldCrypton.
+    +  * Fix hang of git status (and other git commands that run the clean
+    +    filter) on Windows, after a large change to the index, when
+    +    updating a work tree file failed because git had it open.
+     
+      -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2026 11:22:28 -0400
+     
+    diff --git a/Database/Keys.hs b/Database/Keys.hs
+    index 81ac1b881b..fa1bb70dbf 100644
+    --- a/Database/Keys.hs
+    +++ b/Database/Keys.hs
+    @@ -432,14 +432,25 @@ reconcileStaged dbisnew qh _ = ifM isBareRepo
+     		p <- fromRepo $ fromTopFilePath file
+     		filepopulated <- sameInodeCache p ics
+     		case (keypopulated, filepopulated) of
+    -			(True, False) ->
+    +			(True, False) -> tolerate p $
+     				populatePointerFile restage key obj p >>= \case
+     					Nothing -> return ()
+     					Just ic -> addinodecaches key
+     						(catMaybes [Just ic, mobjic])
+    -			(False, True) -> depopulatePointerFile restage key p
+    +			(False, True) -> tolerate p $
+    +				depopulatePointerFile restage key p
+     			_ -> return ()
+    -	
+    +
+    +	-- Updating a work tree file can fail. On Windows that happens when
+    +	-- another process has the file open, and the git command that is
+    +	-- running the smudge/clean filter does keep open the file it is
+    +	-- cleaning. That must not stop the rest of the index from being
+    +	-- reconciled; the file is left as it is.
+    +	tolerate p a = tryNonAsync a >>= \case
+    +		Right () -> return ()
+    +		Left e -> warning $ "unable to update " <> QuotedPath p
+    +			<> " (" <> UnquotedString (show e) <> ")"
+    +
+     	-- Cannot use QueueRestage here, because it could deadlock;
+     	-- restagePointerFiles tries to close the database handle,
+     	-- but the database handle is open while reconcileStaged 
+    @@ -461,14 +472,14 @@ reconcileStaged dbisnew qh _ = ifM isBareRepo
+     				proct <- liftIO $ async $
+     					procthread mdreader catfeeder
+     						`finally` void catcloser
+    -				dbchanged <- dbwriter False largediff catreader
+    +				(dbchanged, failed) <- dbwriter False largediff catreader
+     				-- Flush database changes now
+     				-- so other processes can see them.
+     				when dbchanged $
+     					liftIO $ H.flushDbQueue qh
+     				() <- liftIO $ wait feedt
+     				liftIO $ wait proct
+    -				return ()
+    +				maybe noop throwM failed
+     	  where
+     		procthread mdreader catfeeder = mdreader >>= \case
+     			Just (ka, Just (sha, size, _type))
+    @@ -479,12 +490,27 @@ reconcileStaged dbisnew qh _ = ifM isBareRepo
+     			Nothing -> return ()
+     
+     		dbwriter dbchanged n catreader = liftIO catreader >>= \case
+    -			Just (ka, content) -> do
+    -				changed <- ka (parseLinkTargetOrPointerLazy =<< content)
+    -				n' <- countdownToMessage n $
+    -					showSideAction "scanning for annexed files"
+    -				dbwriter (dbchanged || changed) n' catreader
+    -			Nothing -> return dbchanged
+    +			Just (ka, content) ->
+    +				tryNonAsync (ka (parseLinkTargetOrPointerLazy =<< content)) >>= \case
+    +					Right changed -> do
+    +						n' <- countdownToMessage n $
+    +							showSideAction "scanning for annexed files"
+    +						dbwriter (dbchanged || changed) n' catreader
+    +					-- Keep reading to the end of the stream
+    +					-- before the exception is rethrown.
+    +					-- Otherwise the threads feeding git cat-file
+    +					-- block forever once a pipe fills up, and
+    +					-- closing the handle they are writing to
+    +					-- then blocks too, so this would hang
+    +					-- rather than fail.
+    +					Left e -> do
+    +						liftIO $ drain catreader
+    +						return (dbchanged, Just e)
+    +			Nothing -> return (dbchanged, Nothing)
+    +
+    +		drain catreader = catreader >>= \case
+    +			Just _ -> drain catreader
+    +			Nothing -> return ()
+     
+     	-- How large is large? Too large and there will be a long
+     	-- delay before the message is shown; too short and the message
+    -- 
+    2.56.1.windows.2
