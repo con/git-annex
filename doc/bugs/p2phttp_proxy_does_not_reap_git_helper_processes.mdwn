@@ -1,0 +1,21 @@
+When using `git-annex p2phttp` with proxies, zombie git helper processes
+accumulate.
+
+One way to see this is to have a single repository that proxies to 2
+special remotes. I used a directory special remote and an external
+special remote.
+
+    git-annex copy foo --to origin-directory
+    git-annex copy foo --to origin-external
+    git-annex move foo --from origin-directory
+    git-annex move foo --from origin-external
+
+Each time a proxy gets shut down, there is 1 zombie git helper process
+left unreaped. So the above ends with 3 of them.
+
+This bug is present before [[!commit b7021d8f71bd56806d60a84d2e71516b6bc47eae]]
+which changed p2phttp to using a LRU for proxys.
+
+Since the Annex state used for a proxy is quiesced to stop it, I suspect
+that the bug might be that the *wrong* Annex state is quiesced.
+--[[Joey]]

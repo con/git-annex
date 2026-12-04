@@ -69,15 +69,17 @@ A plan to fix this:
 
 * The ProxyRunnerMap gets lost when a repo state is freed, which will
   probably leak resources. It should be ok to just shut down all proxies
-  for a repo when freeing its state. (done, but testing found a bug)
+  for a repo when freeing its state.
+
+  (done, but testing found a bug)
+
+  Update: Same bug is present in git-annex master, was not introduced by
+  this branch. [[bugs/p2phttp_proxy_does_not_reap_git_helper_processes]]
+  So not a blocker to merging.
 
 ----
 
 Implementation is in the `p2phttp_jobs_scaling` branch. --[[Joey]]
-
-> Update: This is implemented, but testing found a failure to reap
-> child processes when shutting down a proxy. That is the last blocker to
-> merging.
 
 See also: [[p2phttp_improve_LRU]] for an improvement to this that I have
 deferred until later.
