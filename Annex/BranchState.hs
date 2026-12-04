@@ -7,6 +7,8 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
+{-# LANGUAGE BangPatterns #-}
+
 module Annex.BranchState where
 
 import Annex.Common
@@ -27,7 +29,9 @@ getState = do
 changeState :: (BranchState -> BranchState) -> Annex ()
 changeState changer = do
 	v <- Annex.getRead Annex.branchstate
-	liftIO $ modifyMVar_ v $ return . changer
+	liftIO $ modifyMVar_ v $ \s ->
+		let !s' = changer s
+		in return s'
 
 {- Runs an action to check that the index file exists, if it's not been
  - checked before in this run of git-annex. -}
@@ -119,8 +123,9 @@ enableInteractiveBranchAccess = changeState $ \s -> s
 	}
 
 setCache :: OsPath -> L.ByteString -> Annex ()
-setCache file content = changeState $ \s -> s
-	{ cachedFileContents = add (cachedFileContents s) }
+setCache file content = changeState $ \s -> 
+	let !l = add (cachedFileContents s)
+	in s { cachedFileContents = l }
   where
 	add l
 		| length l < logFilesToCache = (file, content) : l
@@ -135,10 +140,10 @@ getCache file state = go (cachedFileContents state)
 		| otherwise = go rest
 
 invalidateCache :: OsPath -> Annex ()
-invalidateCache f = changeState $ \s -> s
-	{ cachedFileContents = filter (\(f', _) -> f' /= f) 
+invalidateCache f = changeState $ \s -> 
+	let !l = filter (\(f', _) -> f' /= f)
 		(cachedFileContents s)
-	}
+	in s { cachedFileContents = l }
 
 invalidateCacheAll :: Annex ()
 invalidateCacheAll = changeState $ \s -> s { cachedFileContents = [] }

@@ -5,7 +5,7 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
-{-# LANGUAGE DeriveFunctor #-}
+{-# LANGUAGE DeriveFunctor, BangPatterns #-}
 
 module Types.WorkerPool where
 
@@ -146,7 +146,9 @@ workerPoolStages :: UsedStages -> [WorkerStage]
 workerPoolStages u = StartStage : S.toList (stageSet u)
 
 addWorkerPool :: Worker t -> WorkerPool t -> WorkerPool t
-addWorkerPool w pool = pool { workerList = w : workerList pool }
+addWorkerPool w pool = 
+	let !l = w : workerList pool
+	in pool { workerList = l }
 
 -- | Removes a worker from the pool whose Async uses the ThreadId.
 --

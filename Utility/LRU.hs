@@ -5,7 +5,7 @@
  - License: BSD-2-clause
  -}
 
-{-# LANGUAGE StrictData, BangPatterns #-}
+{-# LANGUAGE Strict, BangPatterns #-}
 
 module Utility.LRU (
 	LRU,

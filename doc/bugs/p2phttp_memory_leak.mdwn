@@ -6,3 +6,5 @@ and back, with -J10. Leaks at a consistent rate.
 This seems likely to be thunking due to laziness.
 
 I reproduced it at least back to version 10.20261026. --[[Joey]]
+
+> I've fixed some, but not all yet.
