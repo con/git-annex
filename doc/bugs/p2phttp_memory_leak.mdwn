@@ -11,4 +11,6 @@ I reproduced it at least back to version 10.20261026. --[[Joey]]
 > slow leak (around 250kb every 10 minutes at full load).
 > It's another AnnexState leak (probably also involving a Map). 
 > 
-> Verified that making annex branch commits triggers it.
+> Verified that making annex branch commits triggers it. With the committer
+> thread disabled, there is no memory leak. With Annex.Branch.commit
+> removed from the committer thread, no memory leak.
