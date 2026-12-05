@@ -10,4 +10,5 @@ I reproduced it at least back to version 10.20261026. --[[Joey]]
 > I've fixed almost all of the memory leaks now. What remains is a 
 > slow leak (around 250kb every 10 minutes at full load).
 > It's another AnnexState leak (probably also involving a Map). 
-> Seems likely that making annex branch commits triggers it.
+> 
+> Verified that making annex branch commits triggers it.
