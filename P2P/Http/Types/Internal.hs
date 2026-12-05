@@ -52,7 +52,7 @@ data PerRepoServerState = PerRepoServerState
 	, getServerMode :: GetServerMode
 	, openLocks :: TMVar (M.Map LockID Locker)
 	, lockedFilesQSem :: LockedFilesQSem
-	, branchChangesInProgress :: TMVar Bool
+	, branchChangesInProgress :: TMVar Integer
 	, perRepoServerStateShutdown :: IO ()
 	, handleRequestAnnex :: forall a. AnnexActionRunner -> Annex a -> IO (Either SomeException a)
 	, activityIndicator :: ActivityIndicator

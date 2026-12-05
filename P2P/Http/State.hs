@@ -409,7 +409,7 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 	asyncservicer <- liftIO $ async $
 		servicer reqv active endv
 
-	branchchanges <- liftIO newEmptyTMVarIO
+	branchchanges <- liftIO $ newTMVarIO 0
 	asynccommitter <- liftIO $ async $
 		branchCommitter branchchanges endv
 			(handlerequestannex annexstate annexread active)
@@ -544,60 +544,46 @@ mkClientRunState connparams = do
 -- another client can pull the branch and see that the file is present in
 -- the server.
 changesBranch :: PerRepoServerState -> Handler t -> Handler t
-changesBranch st = bracket_ (send True) (send False)
+changesBranch st = bracket_ (send succ) (send pred)
   where
-	send b = liftIO $ atomically $ 
-		putTMVar (branchChangesInProgress st) b
+	send f = liftIO $ atomically $ do
+		n <- takeTMVar (branchChangesInProgress st)
+		let !n' = f n
+		putTMVar (branchChangesInProgress st) n'
 
 branchCommitter
-	:: TMVar Bool
+	:: TMVar Integer
 	-> TMVar ()
 	-> (AnnexActionRunner -> Annex () -> IO (Either SomeException ()))
 	-> IO ()
-branchCommitter branchchangesinprogress endv runner = do
-	idlev <- newEmptyTMVarIO
-	makingcommitv <- newTMVarIO ()
-	void $ async $ committer idlev makingcommitv
-	go idlev makingcommitv (0 :: Integer)
+branchCommitter branchchangesinprogress endv runner = committer
   where
-	waitchangeorend = (Right <$> takeTMVar branchchangesinprogress)
-		`orElse` (Left <$> readTMVar endv)
-	go idlev makingcommitv n = atomically waitchangeorend >>= \case
-		Right True -> do
-			let !n' = succ n
-			-- Not idle.
-			void $ atomically $ tryTakeTMVar idlev
-			go idlev makingcommitv n'
-		Right False -> do
-			let n' = pred n
-			when (n' == 0) $
-				-- Idle.
-				atomically $ writeTMVar idlev ()
-			go idlev makingcommitv n'
-		Left () -> do
-			-- Not idle.
-			void $ atomically $ tryTakeTMVar idlev
-			-- If the committer thread has already started
-			-- making a commit, wait for that to finish.
-			void $ atomically $ takeTMVar makingcommitv
-	waitidleorend idlev = 
-		(Right <$> readTMVar idlev)
-			`orElse` (Left <$> readTMVar endv)
-	committer idlev makingcommitv =
-		-- Wait until a change has completed and it's idle.
-		atomically (waitidleorend idlev) >>= \case
+	committer =
+		-- Wait until a change has completed and it's idle
+		-- again.
+		atomically waitchangingorend >>= \case
 			Right () -> do
 				threadDelaySeconds (SecondsDelay 1)
-				stillidle <- atomically $ do
-					isidle <- isJust <$> tryTakeTMVar idlev
-					when isidle $
-						takeTMVar makingcommitv
-					return isidle
-				when stillidle $ do
-					runcommit
-					atomically $ putTMVar makingcommitv ()
-				committer idlev makingcommitv
+				atomically waitidleorend >>= \case
+					Right () -> do
+						runcommit
+						committer
+					Left () -> return ()
 			Left () -> return ()
+	
+	waitfor p = do
+		n <- readTMVar branchchangesinprogress
+		unless (p n) $
+			retry
+	
+	waitorend p = 
+		(Right <$> waitfor p)
+			`orElse`
+		(Left <$> readTMVar endv)
+
+	waitchangingorend = waitorend (> 0)
+	
+	waitidleorend = waitorend (== 0)
 
 	runcommit = void $ runner RequestRunner commit
 	
