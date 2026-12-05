@@ -1,0 +1,19 @@
+If the encryption key used by an encrypted special remote is no longer
+considered secure, it would be useful to support rotation. 
+
+How this could work, for encryption=hybrid:
+
+* The user generates a new gpg key.
+* The user runs a git-annex command to perform the key rotation.
+* Generate a new uuid for the remote.
+* Update the remote.log, making a new entry for the new uuid. Copy
+  over all fields except for the encrypted cipher, which gets decrypted
+  using the old key, and encrypted using the new key.
+* Add a "rotates=$olduuid" field.
+* Copy the git config for "$remote" to eg "$remote-insecure". (The user
+  could provide the name.)
+* Update "remote.$remote.annex-uuid" to the new uuid.
+* Now need to run `git-annex move --from $remote-insecure --to $remote`.
+* Until that's completed, there are objects encrypted with the old
+  insecure key, so warn the user periodically that it needs to be
+  completed.
