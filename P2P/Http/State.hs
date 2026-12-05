@@ -559,32 +559,39 @@ branchCommitter
 branchCommitter branchchangesinprogress endv runner = committer
   where
 	committer =
-		-- Wait until a change has completed and it's idle
-		-- again.
-		atomically waitchangingorend >>= \case
-			Right () -> do
+		-- Wait for a change to arrive that needs to be committed.
+		-- Then wait for changes to stop.
+		waitchangingorend $
+			waitidleorend $ do
+				-- Avoid committing too frequently by
+				-- waiting 1 second, then if it's still
+				-- idle, commit.
 				threadDelaySeconds (SecondsDelay 1)
-				atomically waitidleorend >>= \case
-					Right () -> do
-						runcommit
-						committer
-					Left () -> return ()
-			Left () -> return ()
+				whenM (atomically $ checkfor isidle) $
+					runcommit
+				committer
+
+	ischanging = (> 0)
+
+	isidle = (== 0)
+
+	waitchangingorend = waitorend ischanging
 	
-	waitfor p = do
-		n <- readTMVar branchchangesinprogress
-		unless (p n) $
-			retry
+	waitidleorend = waitorend isidle
 	
-	waitorend p = 
+	waitorend p cont = atomically (waitorend' p) >>= \case
+		Right () -> cont
+		Left () -> return ()
+	
+	waitorend' p = 
 		(Right <$> waitfor p)
 			`orElse`
 		(Left <$> readTMVar endv)
-
-	waitchangingorend = waitorend (> 0)
 	
-	waitidleorend = waitorend (== 0)
+	waitfor p = unlessM (checkfor p) retry
 
+	checkfor p = p <$> readTMVar branchchangesinprogress
+	
 	runcommit = void $ runner RequestRunner commit
 	
 	commit = Annex.Branch.commit =<< Annex.Branch.commitMessage
