@@ -7,16 +7,7 @@ This seems likely to be thunking due to laziness.
 
 I reproduced it at least back to version 10.20261026. --[[Joey]]
 
-> I've fixed all the laziness leaks, now.
->
-> The only remaining growth when profiling with `-hy` is STACK.
-> Which may indicate a thread leak? 
-> 
-> Things ruled out: 
-> * Not a bug in warp/servant.
-> * Not a leak in the number of running threads, which always returns
->   to 11 when the server is idle. Also it's STACK but not TSO.
-> * Not a locker thread leak; disabled all locker threading and still
->   leaks.
->
-> Seems to be the committer thread. Disabled it and no more leak!
+> I've fixed almost all of the memory leaks now. What remains is a 
+> slow leak (around 250kb every 10 minutes at full load).
+> It's another AnnexState leak (probably also involving a Map). 
+> Seems likely that making annex branch commits triggers it.
