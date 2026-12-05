@@ -5,6 +5,8 @@
  - License: BSD-2-clause
  -}
 
+{-# LANGUAGE BangPatterns #-}
+
 module Utility.LockPool.STM (
 	LockPool,
 	lockPool,
@@ -87,7 +89,8 @@ tryTakeLock :: LockPool -> LockFile -> LockMode -> STM (Maybe (LockHandle, First
 tryTakeLock pool file mode = do
 	m <- takeTMVar pool
 	let success firstlock v = do
-		putTMVar pool (M.insert file v m)
+		let !m' = M.insert file v m
+		putTMVar pool m'
 		tmv <- newTMVar (pool, file, noop)
 		return (Just (tmv, firstlock))
 	case M.lookup file m of
@@ -125,7 +128,8 @@ registerPostReleaseLock h postreleaselock = do
 		Nothing -> putTMVar p m
 		Just (LockStatus mode cnt firstlocksem c) -> do
 			let c' = c >> postreleaselock
-			putTMVar p $ M.insert f (LockStatus mode cnt firstlocksem c') m
+			let !m' = M.insert f (LockStatus mode cnt firstlocksem c') m
+			putTMVar p m'
 
 -- Checks if a lock is being held. If it's held by the current process,
 -- runs the getdefault action; otherwise runs the checker action.
@@ -162,7 +166,7 @@ releaseLock :: LockHandle -> IO ()
 releaseLock h = go =<< atomically (tryTakeTMVar h)
   where
 	go (Just (pool, file, closelockfile)) = do
-		(m, postreleaselock) <- atomically $ do
+		(!m, postreleaselock) <- atomically $ do
 			m <- takeTMVar pool
 			return $ case M.lookup file m of
 				Just (LockStatus mode n firstlocksem postreleaselock)
