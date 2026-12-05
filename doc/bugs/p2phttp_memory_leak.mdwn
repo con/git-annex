@@ -12,9 +12,11 @@ I reproduced it at least back to version 10.20261026. --[[Joey]]
 > The only remaining growth when profiling with `-hy` is STACK.
 > Which may indicate a thread leak? 
 > 
-> I made p2phttp periodically output the number of running threads,
-> and indeed it is slowly going up, in a jagged way that matches the
-> memory use.
-> 
-> Next step seems to be to label threads.
-> <https://kazu-yamamoto.hatenablog.jp/entry/2024/11/20/160218>
+> Things ruled out: 
+> * Not a bug in warp/servant.
+> * Not a leak in the number of running threads, which always returns
+>   to 11 when the server is idle. Also it's STACK but not TSO.
+> * Not a locker thread leak; disabled all locker threading and still
+>   leaks.
+>
+> Seems to be the committer thread. Disabled it and no more leak!
