@@ -5,6 +5,8 @@
  - Licensed under the GNU AGPL version 3 or higher.
  -}
 
+{-# LANGUAGE BangPatterns #-}
+
 module Git.Env where
 
 import Common
@@ -17,7 +19,7 @@ import Utility.Env
 adjustGitEnv :: Repo -> ([(String, String)] -> [(String, String)]) -> IO Repo
 adjustGitEnv g adj = do
 	e <- maybe getEnvironment return (gitEnv g)
-	let e' = adj e
+	let !e' = adj e
 	return $ g { gitEnv = Just e' }
   where
 
