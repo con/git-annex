@@ -25,10 +25,11 @@ import qualified Git.Index
 import qualified Git.LockFile
 import qualified Git.Env
 import qualified Git
+import qualified Git.Config
+import Git.Config (boolConfig)
 import Logs.Restage
 import Git.Types
 import Git.FilePath
-import Git.Config
 import Annex.HashObject
 import Annex.InodeSentinal
 import Annex.PidLock

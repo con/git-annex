@@ -113,7 +113,7 @@ retrieveMissingObjects missing referencerepo r
 		unlessM (boolSystem "git" [Param "init", File (fromOsPath tmpdir)]) $
 			giveup $ "failed to create temp repository in " ++ fromOsPath tmpdir
 		tmpr <- Config.read =<< Construct.fromPath tmpdir
-		let repoconfig r' = localGitDir r' </> literalOsPath "config"
+		let repoconfig r' = Config.file r'
 		whenM (doesFileExist (repoconfig r)) $
 			F.readFile (repoconfig r) >>= F.writeFile (repoconfig tmpr)
 		rs <- Construct.fromRemotes r

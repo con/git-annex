@@ -288,6 +288,10 @@ fromPipe r cmd params st = withCreateProcess p go
 		Just l -> getstderr pid herr (l:c)
 		Nothing -> return (unlines (reverse c))
 
+{- Location of the repository's git config file. -}
+file :: Repo -> OsPath
+file r = localGitDir r </> literalOsPath "config"
+
 {- Reads git config from a specified file and returns the repo populated
  - with the configuration. -}
 fromFile :: Repo -> FilePath -> IO (Repo, S.ByteString, ExitCode, String)
@@ -298,7 +302,7 @@ fromFile r f = fromPipe r "git"
 	, Param "--list"
 	] ConfigList
 
-{- Changes a git config setting in .git/config. -}
+{- Changes a setting in the repository's git config file. -}
 change :: ConfigKey -> S.ByteString -> Repo -> IO Bool
 change (ConfigKey k) v = Git.Command.runBool
 	[ Param "config"
