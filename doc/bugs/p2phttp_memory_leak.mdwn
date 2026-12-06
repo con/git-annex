@@ -7,10 +7,5 @@ This seems likely to be thunking due to laziness.
 
 I reproduced it at least back to version 10.20261026. --[[Joey]]
 
-> I've fixed almost all of the memory leaks now. What remains is a 
-> slow leak (around 250kb every 10 minutes at full load).
-> It's another AnnexState leak (probably also involving a Map). 
-> 
-> Verified that making annex branch commits triggers it. With the committer
-> thread disabled, there is no memory leak. With Annex.Branch.commit
-> removed from the committer thread, no memory leak.
+> [[fixed|done]] many leaks. Many of these leaks may have affected other commands, if
+> they processed a very large number of files. One was p2phttp specific.

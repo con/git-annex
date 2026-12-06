@@ -16,6 +16,8 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
   * p2phttp: Fix some bugs with flushing of idle proxy connections.
   * p2phttp: Fix failure to flush a proxy connection after a failed lock.
   * p2phttp: --debug and --debugfilter work when using --directory.
+  * Fixed memory leaks, which mostly affected git-annex p2phttp,
+    but also potentially other long-running git-annex commands.
   * Filter out any control characters from debug output.
   * Renamed Memory build flag to OldCrypton.
 
