@@ -17,6 +17,7 @@ import Database.RawFilePath
 
 import Database.Persist.Sqlite
 import Lens.Micro
+import Control.Monad.IO.Class (MonadIO)
 import qualified Data.Text as T
 
 {- Ensures that the database is freshly initialized. Deletes any
@@ -28,18 +29,27 @@ import qualified Data.Text as T
  - files it writes later on
  -}
 initDb :: OsPath -> SqlPersistM () -> Annex ()
-initDb db migration = do
+initDb = initDb' createAnnexDirectory setAnnexDirPerm setAnnexFilePerm
+
+initDb' :: Control.Monad.IO.Class.MonadIO m
+	=> (OsPath -> m ())
+	-> (OsPath -> m ())
+	-> (OsPath -> m ())
+	-> OsPath
+	-> SqlPersistM ()
+	-> m ()
+initDb' createdir setdirperm setfileperm db migration = do
 	let dbdir = takeDirectory db
 	let tmpdbdir = dbdir <> literalOsPath ".tmp"
 	let tmpdb = tmpdbdir </> literalOsPath "db"
 	let tmpdb' = fromOsPath tmpdb
-	createAnnexDirectory tmpdbdir
+	createdir tmpdbdir
 	liftIO $ runSqliteInfo' tmpdb' (enableWAL tmpdb) migration
-	setAnnexDirPerm tmpdbdir
+	setdirperm tmpdbdir
 	-- Work around sqlite bug that prevents it from honoring
 	-- less restrictive umasks.
 	liftIO $ R.setFileMode tmpdb' =<< defaultFileMode
-	setAnnexFilePerm tmpdb
+	setfileperm tmpdb
 	liftIO $ do
 		void $ tryIO $ removeDirectoryRecursive dbdir
 		R.rename (fromOsPath tmpdbdir) (fromOsPath dbdir)

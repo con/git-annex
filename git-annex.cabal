@@ -843,6 +843,7 @@ Executable git-annex
     Database.Keys.SQL
     Database.Queue
     Database.RawFilePath
+    Database.RepoIndex
     Database.RepoSize
     Database.RepoSize.Handle
     Database.Types
