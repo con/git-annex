@@ -16,6 +16,7 @@ import Annex.Common
 import qualified Annex
 import P2P.Http.Types
 import P2P.Http.Types.State
+import P2P.Http.Types.ServedRepo
 import P2P.Http.Connection
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P
@@ -108,37 +109,53 @@ getPerRepoServerState mstv su prepareforuse = go update
 
 	go updateaction = 
 		findst >>= \case
-			Just (Right st) -> return (Just st)
-			Just (Left _) -> addst
-			Nothing -> updateaction
-	
+			(Just (Right st), _) -> return (Just st)
+			(Just (Left _), _) -> start
+			(Nothing, h) ->
+				finddb h >>= \case
+					Just r -> addst r >>= \case
+						Right st -> return (Just st)
+						Left _ -> start
+					Nothing -> updateaction
+
+	finddb (Just h) = fmap servedRepo <$> lookupServedRepoUUID h u
+	finddb Nothing = return Nothing
+
 	findst = atomically $ do
 		mst <- takeTMVar mstv
 		case M.lookup u (servedRepos mst) of
-			Just r -> case takeLRU (activeRepos mst) (repoPath r) of
-				(lru, Just st) -> do
-					let !lru' = addLRU lru (repoPath r) st
-					putTMVar mstv $
-						mst { activeRepos = lru' }
-					prepareforuse st
-					return (Just (Right st))
-				(lru, Nothing) -> do
-					putTMVar mstv $ mst { activeRepos = lru }
-					return (Just (Left r))
+			Just r -> do
+				res <- addst' mst r
+				return (Just res, repoIndexHandle mst)
 			Nothing -> do
 				putTMVar mstv mst
-				return Nothing
+				return (Nothing, repoIndexHandle mst)
 
-	addst = serializeupdates $ \mst -> do
-		-- Check again in case we blocked while another update 
-		-- added the same repo.
+	addst r = atomically $ do
+		mst <- takeTMVar mstv
+		addst' mst r
+
+	addst' mst r = case takeLRU (activeRepos mst) (repoPath r) of
+		(lru, Just st) -> do
+			let !lru' = addLRU lru (repoPath r) st
+			putTMVar mstv $
+				mst { activeRepos = lru' }
+			prepareforuse st
+			return (Right st)
+		(lru, Nothing) -> do
+			putTMVar mstv $ mst { activeRepos = lru }
+			return (Left r)
+
+	start = serializeupdates $ \mst -> do
+		-- Check again in case we blocked while another thread
+		-- started the same repo.
 		findst >>= \case
-			Just (Right st) -> return (Just st)
-			Just (Left r) -> addst' r
+			(Just (Right st), _) -> return (Just st)
+			(Just (Left r), _) -> start' r
 				(startPerRepoServerState mst)
-			Nothing -> return Nothing
+			(Nothing, _) -> return Nothing
 	
-	addst' r startst = do
+	start' r startst = do
 		trimlru >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
@@ -189,12 +206,12 @@ getPerRepoServerState mstv su prepareforuse = go update
 			-- Check again in case we blocked while another
 			-- update added the same repo.
 			findst >>= \case
-				Just (Right st) ->
+				(Just (Right st), _) ->
 					return (Right (Just st))
-				Just (Left r) ->
-					Right <$> addst' r
+				(Just (Left r), _) ->
+					Right <$> start' r
 						(startPerRepoServerState mst)
-				Nothing -> 
+				(Nothing, _) -> 
 					Left <$> update'
 						(servedRepos mst)
 						(updateRepos mst)
@@ -333,20 +350,22 @@ getServedRepo repopath r = do
 			, repoProxies = proxies
 			}
 
-mkP2PHttpServerState :: PerRepoServerStateOpts -> [(OsPath, Git.Repo)] -> IO P2PHttpServerState
-mkP2PHttpServerState opts repos = do
-	ls <- forM repos $ \(repopath, r) -> do
-		servedrepo <- getServedRepo repopath r
-		return $ zip (servedRepoUUIDs servedrepo) (repeat servedrepo)
+mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO P2PHttpServerState
+mkP2PHttpServerState opts h servedrepos = do
 	updatesem <- newTMVarIO ()
 	return $ P2PHttpServerState
-		{ servedRepos = M.fromList (concat ls)
+		{ servedRepos = M.fromList $ concatMap mkmap servedrepos
 		, activeRepos = emptyLRU
 		, maxActiveRepos = maxactivereposOpt opts
 		, updateRepos = updateReposOpt opts
 		, updateSem = updatesem
 		, startPerRepoServerState = mkPerRepoServerState opts
+		, repoIndexHandle = h
 		}
+  where
+	mkmap servedrepo = zip
+		(servedRepoUUIDs servedrepo)
+		(repeat servedrepo)
 
 mkPerRepoServerState
 	:: PerRepoServerStateOpts

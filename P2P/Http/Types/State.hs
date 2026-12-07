@@ -12,16 +12,17 @@ module P2P.Http.Types.State where
 import Annex.Common
 import qualified Annex
 import P2P.Http.Types
-import qualified P2P.Protocol as P2P
-import P2P.IO
+import P2P.Http.Types.ServedRepo
 import Types.WorkerPool
+import P2P.IO
+import P2P.Proxy
+import qualified P2P.Protocol as P2P
 import qualified P2P.Proxy as Proxy
-import Logs.Proxy (Proxy, proxyRemoteUUID)
 import Utility.LRU
+import Database.RepoIndex
 
 import Servant (IsSecure)
 import qualified Data.Map.Strict as M
-import qualified Data.Set as S
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
@@ -33,19 +34,9 @@ data P2PHttpServerState = P2PHttpServerState
 	, updateRepos :: UpdateRepos
 	, updateSem :: TMVar ()
 	, startPerRepoServerState :: ServedRepo -> IO (Maybe PerRepoServerState)
+	, repoIndexHandle :: Maybe RepoIndexHandle
 	}
 	
-data ServedRepo = ServedRepo
-	{ repoPath :: OsPath
-	, repoUUID :: UUID
-	, repoProxies :: Maybe (S.Set Proxy)
-	}
-	deriving (Eq, Ord)
-
-servedRepoUUIDs :: ServedRepo -> [UUID]
-servedRepoUUIDs r = repoUUID r 
-	: map proxyRemoteUUID (maybe [] S.toList (repoProxies r))
-
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
 	, annexWorkerPool :: AnnexWorkerPool
@@ -187,7 +178,7 @@ mkProxyConnectionKey repouuid connparams unique = (k, unique)
 
 data ProxyConnection = ProxyConnection
 	{ proxyConnectionRemoteUUID :: UUID
-	, proxyConnectionSelector :: Proxy.ProxySelector
+	, proxyConnectionSelector :: ProxySelector
 	, proxyConnectionCloser :: Annex ()
 	, proxyConnectionConcurrency :: Proxy.ConcurrencyConfig
 	, proxyConnectionKey :: ProxyConnectionKey

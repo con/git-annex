@@ -15,19 +15,21 @@ import Command hiding (jobsOption, cpusOption)
 import P2P.Http.Server
 import P2P.Http.ServerLog
 import P2P.Http.Types.State
+import P2P.Http.Types.ServedRepo
 import P2P.Http.Url
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P
+import Database.RepoIndex
 import Utility.Env
 import Utility.Debug
 import Annex.UUID
-import qualified Git.Construct
-import qualified Annex
 import Annex.Concurrent
 import Types.Concurrency
+import qualified Git
+import qualified Git.Construct
+import qualified Annex
 import qualified Utility.RawFilePath as R
 import Utility.FileMode
-import Git
 
 import Servant
 import qualified Network.Wai.Handler.Warp as Warp
@@ -68,6 +70,9 @@ data Options = Options
 	, cpusOption :: Maybe Cpus
 	, lockedFilesOption :: Maybe Integer
 	, directoryOption :: [FilePath]
+	, indexLocationOption :: Maybe FilePath
+	, addIndexOption :: Bool
+	, removeIndexOption :: Maybe FilePath
 	, serverlogOption :: Maybe FilePath
 	}
 
@@ -148,6 +153,18 @@ optParser _ = Options
 		<> help "serve repositories in subdirectories of a directory"
 		))
 	<*> optional (strOption
+		( long "indexlocation" <> metavar paramPath
+		<> help "serve repositories listed in the index at this location"
+		))
+	<*> switch
+		( long "addindex"
+		<> help "add current repository or repositories in --directory to the index"
+		)
+	<*> optional (strOption
+		( long "removeindex" <> metavar paramPath
+		<> help "remove a repository from the index"
+		))
+	<*> optional (strOption
 		( long "serverlog" <> metavar paramPath
 		<> help "write a server log to a file"
 		))
@@ -155,39 +172,60 @@ optParser _ = Options
 startAnnex :: Options -> Annex ()
 startAnnex o
 	| null (directoryOption o) = ifM ((/=) NoUUID <$> getUUID)
-		( startConcurrency serverStages $ do
-			jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
-			debugenabled <- Annex.getRead Annex.debugenabled
-			debugselector <- Annex.getRead Annex.debugselector
-			opts <- liftIO $ mkPerRepoServerStateOpts
-				jobscounter noUpdateRepos
-				debugenabled debugselector o
-			repo <- Annex.gitRepo
-			st <- liftIO $ mkP2PHttpServerState opts
-				[(Git.repoPath repo, repo)]
-			liftIO $ runServer o st
+		( if addIndexOption o
+			then addindex
+			else case removeIndexOption o of
+				Just p -> liftIO $ removeIndex o (toOsPath p)
+				Nothing -> runserver
 		-- Run in a git repository that is not a git-annex repository.
 		, liftIO $ startIO o 
 		)
 	| otherwise = liftIO $ startIO o
+  where
+	runserver = startConcurrency serverStages $ do
+		jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
+		debugenabled <- Annex.getRead Annex.debugenabled
+		debugselector <- Annex.getRead Annex.debugselector
+		opts <- liftIO $ mkPerRepoServerStateOpts
+			jobscounter noUpdateRepos
+			debugenabled debugselector o
+		servedrepo <- liftIO . singleServedRepo =<< Annex.gitRepo
+		st <- liftIO $ mkP2PHttpServerState opts Nothing [servedrepo]
+		liftIO $ runServer o st
+	addindex = do
+		r <- Annex.gitRepo
+		loc <- liftIO $ absPath $ Git.repoPath r
+		liftIO $ addIndex o $ \dbh ->
+			getServedRepo loc r >>=
+				mkServedRepoCache r >>= \case
+					Just sr -> recordServedRepo dbh sr
+					Nothing -> giveup $ "Unable to stat git config file"
 
 startIO :: Options -> IO ()
 startIO o
-	| null (directoryOption o) = 
-		giveup "Use the --directory option to specify which git-annex repositories to serve."
-	| otherwise = do
-		st <- do
-			debugselector <- getDebugSelector
-			let debugenabled = case debugselector of
-				NoDebugSelector -> False
-				DebugSelector _ -> True
-			jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
-			opts <- mkPerRepoServerStateOpts
-				jobscounter (updateReposDirs o)
-				debugenabled debugselector o
-			repos <- findRepos o
-			mkP2PHttpServerState opts repos		
-		runServer o st
+	| null (directoryOption o) = runServer o =<< mkserverstate listIndex
+	| addIndexOption o = do
+		error "TODO" -- XXX
+	| otherwise = case removeIndexOption o of
+		Just p -> removeIndex o (toOsPath p)
+		Nothing -> runServer o =<< mkserverstate
+			(const $ findServedRepos o)
+  where
+	mkserverstate listrepos = do
+		debugselector <- getDebugSelector
+		let debugenabled = case debugselector of
+			NoDebugSelector -> False
+			DebugSelector _ -> True
+		jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
+		opts <- mkPerRepoServerStateOpts
+			jobscounter (updateReposDirs o)
+			debugenabled debugselector o
+		dbh <- case indexLocationOption o of
+			Nothing -> return Nothing
+			Just indexloc -> Just
+				<$> openDb (toOsPath indexloc)
+		repos <- listrepos dbh
+		mkP2PHttpServerState opts dbh repos
 
 -- Disable Warp's slowloris attack prevention. Since the web server
 -- only allows serving -J jobs at a time, and blocks when an additional 
@@ -314,14 +352,21 @@ getAuthEnv = do
 			Nothing -> (auth, P2P.ServeReadWrite)
 			Just perms -> (auth, perms)
 
-findRepos :: Options -> IO [(OsPath, Git.Repo)]
-findRepos o = do
+singleServedRepo :: Git.Repo -> IO ServedRepo
+singleServedRepo repo = getServedRepo (Git.repoPath repo) repo
+
+-- XXX can be sped up by using the RepoIndexHandle to avoid rescanning
+-- unchanged repos.
+findServedRepos :: Options -> IO [ServedRepo]
+findServedRepos o = do
 	files <- concat
 		<$> mapM (dirContents . toOsPath) (directoryOption o)
 	concat <$> mapM go files
   where
 	go f = Git.Construct.checkForRepo f >>= \case
-		Just loc -> return [(f, Git.Construct.newFrom loc)]
+		Just loc -> do
+			sr <- getServedRepo f (Git.Construct.newFrom loc)
+			return [sr]
 		Nothing -> 
 			-- Avoid following symlinks, both to avoid
 			-- cycles and in case there is an unexpected
@@ -335,6 +380,10 @@ findRepos o = do
 					(concat <$> (mapM go =<< dirContents f))
 					(const (return []))
 				)
+
+listIndex :: Maybe RepoIndexHandle -> IO [ServedRepo]
+listIndex Nothing = giveup "Use --directory or --indexlocation to specify which git-annex repositories to serve."
+listIndex (Just dbh) = undefined -- XXX
 
 mkPerRepoServerStateOpts
 	:: JobsCounter
@@ -375,18 +424,30 @@ noUpdateRepos :: UpdateRepos
 noUpdateRepos _ = return (UpdateResult [])
 
 updateReposDirs :: Options -> UpdateRepos
-updateReposDirs o m = findRepos o >>= go M.empty
+updateReposDirs o m = go M.empty <$> findServedRepos o
   where
-	go m' [] = do
+	go m' [] =
 		let s = S.fromList $ M.toList m
-		let s' = S.fromList $ M.toList m'
-		let added = map (uncurry AddedRepo)
+		    s' = S.fromList $ M.toList m'
+		    added = map (uncurry AddedRepo)
 			(S.toList $ S.difference s' s)
-		let removed = map (uncurry RemovedRepo)
+		    removed = map (uncurry RemovedRepo)
 			(S.toList $ S.difference s s')
-		return $ UpdateResult $ removed ++ added
-	go m' ((repopath, r):rest) = do
-		servedrepo <- getServedRepo repopath r
+		in UpdateResult $ removed ++ added
+	go m' (servedrepo:rest) =
 		let m'' = foldl (\n u -> M.insert u servedrepo n) m'
 			(servedRepoUUIDs servedrepo)
-		go m'' rest
+		in go m'' rest
+
+addIndex :: Options -> (RepoIndexHandle -> IO ()) -> IO ()
+addIndex o a = case indexLocationOption o of
+	Nothing -> giveup "Provide a --indexlocation to use --addindex"
+	Just dbloc -> bracket (openDb $ toOsPath dbloc) closeDb a
+
+removeIndex :: Options -> OsPath -> IO ()
+removeIndex o p = case indexLocationOption o of
+	Nothing -> giveup "Provide a --indexlocation to use --removeindex"
+	Just dbloc -> bracket (openDb $ toOsPath dbloc) closeDb $ \dbh -> do
+		p' <- absPath p
+		lookupServedRepoPath dbh p'
+			>>= maybe noop (removeServedRepo dbh)

@@ -17,9 +17,11 @@
 
 module Database.RepoIndex (
 	RepoIndexHandle,
+	ServedRepoCache(..),
+	mkServedRepoCache,
 	openDb,
 	closeDb,
-	addServedRepo,
+	recordServedRepo,
 	removeServedRepo,
 	lookupServedRepoUUID,
 	lookupServedRepoPath,
@@ -29,9 +31,11 @@ import qualified Database.Queue as H
 import Database.Init
 import Database.Types
 import Utility.InodeCache
-import P2P.Http.Types.State (ServedRepo(..))
+import P2P.Http.Types.ServedRepo
 import Logs.Proxy (Proxy(..))
 import Annex.Common
+import qualified Git
+import qualified Git.Config
 
 import Database.Persist.Sql hiding (Key)
 import Database.Persist.TH
@@ -48,7 +52,7 @@ Repos
   configFile SByteString
   configFileInodeCache InodeCache
   RepoPathIndex path
-  RepoIndex uuid
+  RepoUUIDIndex uuid
 Proxies
   uuid UUID
   servedBy UUID
@@ -62,6 +66,18 @@ data ServedRepoCache = ServedRepoCache
 	, configFile :: OsPath
 	, configFileInodeCache :: InodeCache
 	}
+
+mkServedRepoCache :: Git.Repo -> ServedRepo -> IO (Maybe ServedRepoCache)
+mkServedRepoCache r sr =
+	genInodeCache gitconfig noTSDelta >>= \case
+		Nothing -> return Nothing
+		Just ic -> return $ Just $ ServedRepoCache
+			{ servedRepo = sr
+			, configFile = gitconfig
+			, configFileInodeCache = ic
+			}
+  where
+	gitconfig = Git.Config.file r
 
 toServedRepoCache :: Repos -> ServedRepoCache
 toServedRepoCache v = ServedRepoCache
@@ -102,25 +118,37 @@ openDb parentdir = do
 	h <- H.openDbQueue db "repos"
 	return $ RepoIndexHandle h
 
-closeDb :: RepoIndexHandle -> Annex ()
-closeDb (RepoIndexHandle h) = liftIO $ H.closeDbQueue h
+closeDb :: RepoIndexHandle -> IO ()
+closeDb (RepoIndexHandle h) = H.closeDbQueue h
 
-addServedRepo :: RepoIndexHandle -> ServedRepoCache -> IO ()
-addServedRepo (RepoIndexHandle h) servedrepocache = 
+{- Adds or updates a ServedRepo. -}
+recordServedRepo :: RepoIndexHandle -> ServedRepoCache -> IO ()
+recordServedRepo (RepoIndexHandle h) servedrepocache = 
 	H.queueDb h checkcommit $ do
-		void $ insertUnique_ $ Repos
-			(SByteString $ fromOsPath $ repoPath servedrepo)
+		let r = Repos repopath
 			(repoUUID servedrepo)
-			(map ProxyField proxies)
-			(SByteString $ fromOsPath $ configFile servedrepocache)
+			proxyfields
+			configfile
 			(configFileInodeCache servedrepocache)
-		forM_ proxies $ \proxy -> 
+		void $ upsertBy
+			(RepoPathIndex repopath)
+			r
+			[ ReposUuid =. repoUUID servedrepo
+			, ReposProxies =. proxyfields
+			, ReposConfigFile =. configfile
+			, ReposConfigFileInodeCache =. configFileInodeCache servedrepocache
+			]
+		deleteWhere [ ProxiesServedBy ==. repoUUID servedrepo ]
+		forM_ proxies $ \proxy ->
 			insertUnique_ $ Proxies
 				(proxyRemoteUUID proxy)
 				(repoUUID servedrepo)
   where
 	proxies = maybe [] S.toList (repoProxies servedrepo)
+	proxyfields = map ProxyField proxies
 	servedrepo = servedRepo servedrepocache
+	repopath = SByteString $ fromOsPath $ repoPath servedrepo
+	configfile = SByteString $ fromOsPath $ configFile servedrepocache
 
 removeServedRepo :: RepoIndexHandle -> ServedRepoCache -> IO ()
 removeServedRepo (RepoIndexHandle h) servedrepocache =

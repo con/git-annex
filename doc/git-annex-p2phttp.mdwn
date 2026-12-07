@@ -37,7 +37,107 @@ convenient way to download the content of any key, by using the path
 	$ curl http://example.com:9417/git-annex/f11773f0-11e1-45b2-9805-06db16768efe/key/SHA256E-s6--5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
 	hello
 
-# OPTIONS
+# OPTIONS for the HTTP server
+
+* `--port=N`
+
+  Port to listen on. The default is port 9417, which is the default
+  port used for an annex+http or annex+https url.
+
+  It is not recommended to run this command as root in order to
+  use a low port like port 80. It will not drop permissions when run as
+  root.
+
+* `--bind=address`
+
+  What address to bind to. The default is to bind to all addresses.
+
+* `--socket=path`
+
+  Rather than binding to an address, create and listen to a unix domain
+  socket at the specified location. This can be useful when proxying
+  to `git-annex p2phttp`.
+
+* `--certfile=filename` 
+
+  TLS certificate file to use. Combining this with `--privatekeyfile`
+  makes the server use HTTPS.
+
+* `--privatekeyfile=filename`
+  
+  TLS private key file to use. Combining this with `--certfile`
+  makes the server use HTTPS.
+
+* `--chainfile=filename`
+
+  TLS chain file to use. This option can be repeated any number of times.
+
+* `--serverlog=filename`
+
+  Write a HTTP server log to the file, in NCSA common log format.
+
+* Also the [[git-annex-common-options]](1) can be used.
+
+# OPTIONS for authentication
+
+* `--authenv`
+
+  Allows users to be authenticated with a username and password.
+  For security, this only allows authentication when the user connects over
+  HTTPS.
+
+  To configure the passwords, set environment variables
+  like `GIT_ANNEX_P2PHTTP_PASSWORD_alice=foo123`
+
+  The permissions of users can also be configured by setting
+  environment variables like 
+  `GIT_ANNEX_P2PHTTP_PERMISSIONS_alice=readonly`. The value
+  can be either "readonly" or "appendonly". When this is not set,
+  the default is to give the user full read+write+remove access.
+
+* `--authenv-http`
+
+  Like `--authenv`, but allows authentication when the user connects
+  over HTTP. This is not secure, since HTTP basic authentication is not
+  encrypted.
+
+* `--unauth-readonly`
+
+  Allows unauthenticated users to read the repository, but not make
+  modifications to it.
+
+  This can be combined with `--authenv` or `--authenv-http` to allow
+  anonymous readonly access, and authenticated write access.
+
+* `--unauth-appendonly`
+
+  Allows unauthenticated users to read the repository, and store data in
+  it, but not remove data from it.
+  
+  This can be combined with `--authenv` or `--authenv-http` to allow
+  anonymous appendonly access, and authenticated remove access.
+
+* `--unauth-nolocking`
+
+  By default, when `--unauth-readonly` or `--unauth-appendonly` is used,
+  unauthenticated users are allowed to lock content in the repository.
+  This option prevents that.
+
+  Locking content prevents it from being dropped from the repository
+  so it may be that an unauthenticated user abuses that, and this option
+  can be used in such a situation.
+
+  Note that enabling this option will prevent unauthenticated users from
+  dropping content from their other remotes in some cases.
+
+* `--wideopen`
+
+  Gives unauthenticated users full read+write+remove access to the
+  repository.
+
+  Please think carefully before enabling this option.
+
+# OPTIONS for serving multiple repositories
 
 * `--directory=path`
 
@@ -50,11 +150,60 @@ convenient way to download the content of any key, by using the path
   full of git-annex repositories.
 
   New git-annex repositories can be added to the directory, and will be
-  noticed and served immediately. There is no need to restart the server.
+  noticed and served as quickly as the server can rescan the directory for
+  changes. There is no need to restart the server.
 
   When a git-annex repository is removed from the directory, the server
   will stop serving it as well. This may not be immediate, as some files
   in the deleted repository may still be open.
+
+* `--indexlocation=path`
+
+  Serve each git-annex repository listed in the index.
+  
+  The index will be stored under the specified path, in a sqlite
+  database named "annexrepoindex".
+  
+  Using this option without `--directory` avoids the overhead of scans of
+  repositories, which can prevent the server from quickly responding to
+  requests. Instead you must use `--addindex` to add repositories to the
+  index. That can be done while the server is running to inform it about
+  new repositories to serve.
+
+  When this option is combined with `--directory`, all repositories
+  in the directory are added to the index. The overhead of scans of
+  repositories is sigificantly reduced, but not completely avoided.
+
+* `--addindex`
+
+  Adds repositories to the index. Also updates existing repositories,
+  when there have been changes to their configuration, eg to configured
+  proxies. Note that this command does not run the HTTP server.
+
+  Run this inside a git-annex repository to add that repository to the
+  index. For example: 
+
+    git init newrepo
+    cd newrepo
+    git-annex init
+    git-annex p2phttp --addindex --indexlocation=../
+
+  Or, combine this with `--directory` to scan the directory
+  for new repositories and add them to the index. For example:
+
+    git-annex p2phttp --addindex --directory=foo --indexlocation=foo
+
+* `--removeindex=path`
+
+  Remotes whatever repository is recorded as existing at the path from
+  the index. Note that this command does not run the HTTP server.
+
+  For example:
+
+    rm -rf newrepo
+    git-annex p2phttp --removeindex=newrepo --indexlocation=.
+
+# OPTIONS for controlling resource limits
 
 * `--jobs=N` `-JN`
 
@@ -137,102 +286,6 @@ convenient way to download the content of any key, by using the path
   locked at the same time. Each lock needs one file descriptor.
 
   The default is 100, which should be more than enough for most uses.
-
-* `--port=N`
-
-  Port to listen on. The default is port 9417, which is the default
-  port used for an annex+http or annex+https url.
-
-  It is not recommended to run this command as root in order to
-  use a low port like port 80. It will not drop permissions when run as
-  root.
-
-* `--bind=address`
-
-  What address to bind to. The default is to bind to all addresses.
-
-* `--socket=path`
-
-  Rather than binding to an address, create and listen to a unix domain
-  socket at the specified location. This can be useful when proxying
-  to `git-annex p2phttp`.
-
-* `--certfile=filename` 
-
-  TLS certificate file to use. Combining this with `--privatekeyfile`
-  makes the server use HTTPS.
-
-* `--privatekeyfile=filename`
-  
-  TLS private key file to use. Combining this with `--certfile`
-  makes the server use HTTPS.
-
-* `--chainfile=filename`
-
-  TLS chain file to use. This option can be repeated any number of times.
-
-* `--authenv`
-
-  Allows users to be authenticated with a username and password.
-  For security, this only allows authentication when the user connects over
-  HTTPS.
-
-  To configure the passwords, set environment variables
-  like `GIT_ANNEX_P2PHTTP_PASSWORD_alice=foo123`
-
-  The permissions of users can also be configured by setting
-  environment variables like 
-  `GIT_ANNEX_P2PHTTP_PERMISSIONS_alice=readonly`. The value
-  can be either "readonly" or "appendonly". When this is not set,
-  the default is to give the user full read+write+remove access.
-
-* `--authenv-http`
-
-  Like `--authenv`, but allows authentication when the user connects
-  over HTTP. This is not secure, since HTTP basic authentication is not
-  encrypted.
-
-* `--unauth-readonly`
-
-  Allows unauthenticated users to read the repository, but not make
-  modifications to it.
-
-  This can be combined with `--authenv` or `--authenv-http` to allow
-  anonymous readonly access, and authenticated write access.
-
-* `--unauth-appendonly`
-
-  Allows unauthenticated users to read the repository, and store data in
-  it, but not remove data from it.
-  
-  This can be combined with `--authenv` or `--authenv-http` to allow
-  anonymous appendonly access, and authenticated remove access.
-
-* `--unauth-nolocking`
-
-  By default, when `--unauth-readonly` or `--unauth-appendonly` is used,
-  unauthenticated users are allowed to lock content in the repository.
-  This option prevents that.
-
-  Locking content prevents it from being dropped from the repository
-  so it may be that an unauthenticated user abuses that, and this option
-  can be used in such a situation.
-
-  Note that enabling this option will prevent unauthenticated users from
-  dropping content from their other remotes in some cases.
-
-* `--wideopen`
-
-  Gives unauthenticated users full read+write+remove access to the
-  repository.
-
-  Please think carefully before enabling this option.
-
-* `--serverlog=filename`
-
-  Write a HTTP server log to the file, in NCSA common log format.
-
-* Also the [[git-annex-common-options]](1) can be used.
 
 # SEE ALSO
 
