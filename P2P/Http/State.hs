@@ -15,7 +15,7 @@ module P2P.Http.State where
 import Annex.Common
 import qualified Annex
 import P2P.Http.Types
-import P2P.Http.Types.Internal
+import P2P.Http.Types.State
 import P2P.Http.Connection
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P
@@ -31,6 +31,7 @@ import Utility.Debug
 import Logs.Proxy
 import Types.Concurrency
 import Types.Messages
+import Database.RepoIndex
 import qualified Annex.Branch
 import qualified Git
 import qualified Git.Construct

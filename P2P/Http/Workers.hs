@@ -14,7 +14,7 @@ module P2P.Http.Workers where
 
 import Annex.Common
 import qualified Annex
-import P2P.Http.Types.Internal
+import P2P.Http.Types.State
 import Types.WorkerPool
 import Annex.WorkerPool
 import Annex.Concurrent

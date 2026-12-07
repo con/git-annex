@@ -29,7 +29,7 @@ import qualified Database.Queue as H
 import Database.Init
 import Database.Types
 import Utility.InodeCache
-import P2P.Http.Types.Internal (ServedRepo(..))
+import P2P.Http.Types.State (ServedRepo(..))
 import Logs.Proxy (Proxy(..))
 import Annex.Common
 

@@ -971,7 +971,7 @@ Executable git-annex
     P2P.Http.ServerLog
     P2P.Http.State
     P2P.Http.Types
-    P2P.Http.Types.Internal
+    P2P.Http.Types.State
     P2P.Http.Url
     P2P.Http.Workers
     P2P.IO

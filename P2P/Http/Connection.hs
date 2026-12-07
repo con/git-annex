@@ -14,7 +14,7 @@
 module P2P.Http.Connection where
 
 import Annex.Common
-import P2P.Http.Types.Internal
+import P2P.Http.Types.State
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P
 import P2P.IO

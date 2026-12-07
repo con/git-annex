@@ -13,7 +13,7 @@ module P2P.Http.Locker where
 
 import Annex.Common
 import P2P.Http.Types
-import P2P.Http.Types.Internal
+import P2P.Http.Types.State
 import Annex.UUID
 import Types.NumCopies
 import Utility.ThreadScheduler

@@ -14,7 +14,7 @@ module Command.P2PHttp where
 import Command hiding (jobsOption, cpusOption)
 import P2P.Http.Server
 import P2P.Http.ServerLog
-import P2P.Http.Types.Internal
+import P2P.Http.Types.State
 import P2P.Http.Url
 import P2P.Http.Workers
 import qualified P2P.Protocol as P2P

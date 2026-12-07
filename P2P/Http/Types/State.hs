@@ -1,4 +1,4 @@
-{- P2P protocol over HTTP, internal types
+{- P2P protocol over HTTP, server state
  -
  - Copyright 2024-2026 Joey Hess <id@joeyh.name>
  -
@@ -7,7 +7,7 @@
 
 {-# LANGUAGE RankNTypes #-}
 
-module P2P.Http.Types.Internal where
+module P2P.Http.Types.State where
 
 import Annex.Common
 import qualified Annex
