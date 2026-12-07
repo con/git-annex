@@ -37,7 +37,7 @@ convenient way to download the content of any key, by using the path
 	$ curl http://example.com:9417/git-annex/f11773f0-11e1-45b2-9805-06db16768efe/key/SHA256E-s6--5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
 	hello
 
-# OPTIONS for the HTTP server
+# OPTIONS (for the HTTP server)
 
 * `--port=N`
 
@@ -78,7 +78,7 @@ convenient way to download the content of any key, by using the path
 
 * Also the [[git-annex-common-options]](1) can be used.
 
-# OPTIONS for authentication
+# OPTIONS (for authentication)
 
 * `--authenv`
 
@@ -137,7 +137,7 @@ convenient way to download the content of any key, by using the path
 
   Please think carefully before enabling this option.
 
-# OPTIONS for serving multiple repositories
+# OPTIONS (for serving multiple repositories)
 
 * `--directory=path`
 
@@ -203,7 +203,7 @@ convenient way to download the content of any key, by using the path
     rm -rf newrepo
     git-annex p2phttp --removeindex=newrepo --indexlocation=.
 
-# OPTIONS for controlling resource limits
+# OPTIONS (for controlling resource limits)
 
 * `--jobs=N` `-JN`
 
