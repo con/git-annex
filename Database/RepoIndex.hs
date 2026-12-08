@@ -189,12 +189,12 @@ lookupServedRepoUUID' (RepoIndexHandle h) u = H.queryDbQueue h $
 				Nothing -> return Nothing
   where
 	getservedrepo u' = fmap (toServedRepoCache . entityVal)
-		<$> selectFirst [ReposUuid ==. u'] []
+		<$> getBy (RepoUUIDIndex u')
 
 lookupServedRepoPath :: RepoIndexHandle -> OsPath -> IO (Maybe ServedRepoCache)
 lookupServedRepoPath (RepoIndexHandle h) p = H.queryDbQueue h $
 	fmap (toServedRepoCache . entityVal)
-		<$> selectFirst [ReposPath ==. SByteString (fromOsPath p)] []
+		<$> getBy (RepoPathIndex $ SByteString (fromOsPath p))
 
 -- Commit queue after 1000 changes
 checkcommit :: H.QueueSize -> H.LastCommitTime -> IO Bool
