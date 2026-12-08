@@ -17,7 +17,7 @@
 
 module Database.RepoIndex (
 	RepoIndexHandle,
-	ServedRepoCache(..),
+	ServedRepoCache,
 	mkServedRepoCache,
 	withDb,
 	openDb,
@@ -25,6 +25,7 @@ module Database.RepoIndex (
 	recordServedRepo,
 	removeServedRepo,
 	lookupServedRepoUUID,
+	lookupServedRepoUUID',
 	lookupServedRepoPath,
 ) where
 
@@ -69,12 +70,18 @@ data ServedRepoCache = ServedRepoCache
 	}
 
 mkServedRepoCache :: Git.Repo -> ServedRepo -> IO (Maybe ServedRepoCache)
-mkServedRepoCache r sr =
+mkServedRepoCache r sr = do
+	-- Store absolute paths to the served repo.
+	absrepopath <- absPath (repoPath sr)
+	-- The path to the git config file is relative to
+	-- the served repo path, since that is usually the shortest
+	-- form.
+	relgitconfig <- relPathDirToFile absrepopath gitconfig
 	genInodeCache gitconfig noTSDelta >>= \case
 		Nothing -> return Nothing
 		Just ic -> return $ Just $ ServedRepoCache
-			{ servedRepo = sr
-			, configFile = gitconfig
+			{ servedRepo = sr { repoPath = absrepopath }
+			, configFile = relgitconfig
 			, configFileInodeCache = ic
 			}
   where
@@ -168,8 +175,11 @@ removeServedRepo (RepoIndexHandle h) servedrepocache =
 
 {- The UUID can be the UUID of the git-annex repository, or for one of the
  - remotes it proxies for. -}
-lookupServedRepoUUID :: RepoIndexHandle -> UUID -> IO (Maybe ServedRepoCache)
-lookupServedRepoUUID (RepoIndexHandle h) u = H.queryDbQueue h $
+lookupServedRepoUUID :: RepoIndexHandle -> UUID -> IO (Maybe ServedRepo)
+lookupServedRepoUUID h u = fmap servedRepo <$> lookupServedRepoUUID' h u
+
+lookupServedRepoUUID' :: RepoIndexHandle -> UUID -> IO (Maybe ServedRepoCache)
+lookupServedRepoUUID' (RepoIndexHandle h) u = H.queryDbQueue h $
 	getservedrepo u >>= \case
 		Just r -> return (Just r)
 		Nothing ->

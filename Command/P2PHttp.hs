@@ -191,9 +191,8 @@ startAnnex o
 		liftIO $ runServer o st
 	addindex = do
 		r <- Annex.gitRepo
-		loc <- liftIO $ absPath $ Git.repoPath r
 		liftIO $ addIndex o $ \dbh ->
-			getServedRepo loc r >>=
+			getServedRepo (Git.repoPath r) r >>=
 				mkServedRepoCache r >>= \case
 					Just sr -> recordServedRepo dbh sr
 					Nothing -> giveup $ "Unable to stat git config file"

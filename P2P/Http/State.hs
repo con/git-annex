@@ -118,7 +118,7 @@ getPerRepoServerState mstv su prepareforuse = go update
 						Left _ -> start
 					Nothing -> updateaction
 
-	finddb (Just h) = fmap servedRepo <$> lookupServedRepoUUID h u
+	finddb (Just h) = lookupServedRepoUUID h u
 	finddb Nothing = return Nothing
 
 	findst = atomically $ do
