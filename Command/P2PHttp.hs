@@ -70,6 +70,7 @@ data Options = Options
 	, indexLocationOption :: Maybe FilePath
 	, addIndexOption :: Bool
 	, removeIndexOption :: Maybe FilePath
+	, listIndexOption :: Bool
 	, serverlogOption :: Maybe FilePath
 	}
 
@@ -161,6 +162,10 @@ optParser _ = Options
 		( long "removeindex" <> metavar paramPath
 		<> help "remove a repository from the index"
 		))
+	<*> switch
+		( long "listindex"
+		<> help "list the repositories in the index"
+		)
 	<*> optional (strOption
 		( long "serverlog" <> metavar paramPath
 		<> help "write a server log to a file"
@@ -168,6 +173,7 @@ optParser _ = Options
 
 startAnnex :: Options -> Annex ()
 startAnnex o
+	| listIndexOption o = liftIO $ listIndex o
 	| null (directoryOption o) = ifM ((/=) NoUUID <$> getUUID)
 		( if addIndexOption o
 			then addindex
@@ -199,6 +205,7 @@ startAnnex o
 
 startIO :: Options -> IO ()
 startIO o
+	| listIndexOption o = listIndex o
 	| addIndexOption o = add
 	| otherwise = case removeIndexOption o of
 		Just p -> removeIndex o (toOsPath p)
@@ -225,7 +232,7 @@ startIO o
 
 	runnoindex = run (findServedRepos dirs) (updateReposDirs dirs) Nothing
 
-	runindex indexloc = withDb (toOsPath indexloc) $ \dbh ->
+	runindex indexloc = withDb True (toOsPath indexloc) $ \dbh ->
 		run indexedServedRepos 
 			(updateDirectoryIndex dbh dirs)
 			(Just dbh)
@@ -406,14 +413,21 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 	return opts
 
 addIndex :: Options -> (RepoIndexHandle -> IO ()) -> IO ()
-addIndex o a = case indexLocationOption o of
-	Nothing -> giveup "Provide a --indexlocation to use --addindex"
-	Just dbloc -> withDb (toOsPath dbloc) a
+addIndex o a = withIndexOption True "--addindex" o a
 
 removeIndex :: Options -> OsPath -> IO ()
-removeIndex o p = case indexLocationOption o of
-	Nothing -> giveup "Provide a --indexlocation to use --removeindex"
-	Just dbloc -> withDb (toOsPath dbloc) $ \dbh -> do
-		p' <- absPath p
-		lookupServedRepoPath dbh p'
-			>>= maybe noop (removeServedRepo dbh)
+removeIndex o p = withIndexOption False "--removeindex" o $ \dbh -> do
+	p' <- absPath p
+	lookupServedRepoPath dbh p'
+		>>= maybe noop (removeServedRepo dbh)
+
+listIndex :: Options -> IO ()
+listIndex o = withIndexOption False "--listindex" o $ \dbh -> do
+	l <- listServedRepos dbh
+	forM_ l $ putStrLn . fromOsPath . repoPath . servedRepo
+
+withIndexOption :: Bool -> String -> Options -> (RepoIndexHandle -> IO a) -> IO a
+withIndexOption createdb optname o a = 
+	case indexLocationOption o of
+		Just dbloc -> withDb createdb (toOsPath dbloc) a
+		Nothing -> giveup $ "Provide --indexlocation to use " ++ optname

@@ -203,6 +203,11 @@ convenient way to download the content of any key, by using the path
     rm -rf newrepo
     git-annex p2phttp --removeindex=newrepo --indexlocation=.
 
+* `--listindex`
+
+  Lists the repositories that are in the index at the specified
+  `--indexlocation`.
+
 # OPTIONS (for controlling resource limits)
 
 * `--jobs=N` `-JN`

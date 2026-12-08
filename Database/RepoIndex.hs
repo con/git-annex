@@ -131,15 +131,17 @@ instance PersistField ProxyField where
 		go = fromPersistValue v
 		mkproxy (u, SByteString n) = ProxyField (Proxy u (decodeBS n))
 
-withDb :: OsPath -> (RepoIndexHandle -> IO a) -> IO a
-withDb p = bracket (openDb p) closeDb
+withDb :: Bool -> OsPath -> (RepoIndexHandle -> IO a) -> IO a
+withDb createdb p = bracket (openDb createdb p) closeDb
 
-{- Opens the database, creating it if it doesn't exist yet. -}
-openDb :: OsPath -> IO RepoIndexHandle
-openDb parentdir = do
+openDb :: Bool -> OsPath -> IO RepoIndexHandle
+openDb createdb parentdir = do
 	let dbdir = parentdir </> literalOsPath "annexrepoindex"
 	let db = dbdir </> literalOsPath "db"
-	unlessM (doesFileExist db) $
+	unlessM (doesFileExist db) $ do
+		unless createdb $
+			giveup $ "There is no " <> fromOsPath dbdir
+				<> " in " <> fromOsPath parentdir
 		initDb' (createDirectoryIfMissing True) (const noop) (const noop) db $
 			void $ runMigrationSilent migrateRepoIndex
 	h <- H.openDbQueue db "repos"
