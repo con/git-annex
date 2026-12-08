@@ -189,18 +189,3 @@ instance Show ProxyConnection where
 		[ "ProxyConnection"
 		, show (proxyConnectionRemoteUUID pc)
 		]
-
--- Finds new and changed repositories for the server to serve.
--- The input is the current map of repositories that is being served.
-type UpdateRepos = M.Map UUID ServedRepo -> IO UpdateResult
-
-newtype UpdateResult = UpdateResult [RepoChange]
-
-data RepoChange
-	= AddedRepo UUID ServedRepo
-	-- ^ This can be the addition of a new repo, a repo being replaced
-	-- with a new one with a different UUID, or the addition of a
-	-- new proxy to an existing repo.
-	| RemovedRepo UUID ServedRepo
-	-- ^ This can be the removal of a repo, or the removal of a proxy
-	-- from a repo.

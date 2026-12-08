@@ -15,6 +15,7 @@ import Command hiding (jobsOption, cpusOption)
 import P2P.Http.Server
 import P2P.Http.ServerLog
 import P2P.Http.Types.State
+import P2P.Http.Types.ServedRepo
 import P2P.Http.ServedRepo
 import P2P.Http.Url
 import P2P.Http.Workers

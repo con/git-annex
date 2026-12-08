@@ -9,7 +9,6 @@ module P2P.Http.ServedRepo where
 
 import Command hiding (jobsOption, cpusOption)
 import P2P.Http.Server
-import P2P.Http.Types.State
 import P2P.Http.Types.ServedRepo
 import Database.RepoIndex
 import qualified Git
