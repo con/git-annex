@@ -13,7 +13,7 @@ set -e
 
 case $(uname -m) in
 	aarch64)
-		arch=arm64-ancient
+		arch=arm64
 		;;
 	arm)
 		arch=armel

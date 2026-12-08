@@ -1,9 +1,16 @@
-git-annex (10.20261114) UNRELEASED; urgency=medium
+git-annex (10.20261209) UNRELEASED; urgency=medium
+
+  * p2phttp: Added support for an index to improve scan time
+    when scaling to serve large numbers of repositories.
+    Added options: --indexlocation, --addindex, and --removeindex
+
+ -- Joey Hess <id@joeyh.name>  Tue, 08 Dec 2026 16:59:24 -0400
+
+git-annex (10.20261208) upstream; urgency=medium
 
   * p2phttp: Change --jobs to be the total number of concurrent jobs
     across all repositories being served, rather than the old behavior
     of being the number of jobs per repository.
-  * p2phttp: Default to --jobs=cpus.
   * p2phttp: When serving multiple repositories with --directory,
     --proxyconnections is the total number of connections to keep open,
     across all repositories, rather than the old behavior of keeping
@@ -13,9 +20,7 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
   * p2phttp: New --workerpool option for tuning the size of the
     worker pools of active repositories.
   * p2phttp: Added --serverlog option.
-  * p2phttp: Added support for an index to improve scan time
-    when scaling to serve large numbers of repositories.
-    Added options: --indexlocation, --addindex, and --removeindex
+  * p2phttp: Default to --jobs=cpus.
   * p2phttp: Fix some bugs with flushing of idle proxy connections.
   * p2phttp: Fix failure to flush a proxy connection after a failed lock.
   * p2phttp: --debug and --debugfilter work when using --directory.
@@ -23,8 +28,10 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
     but also potentially other long-running git-annex commands.
   * Filter out any control characters from debug output.
   * Renamed Memory build flag to OldCrypton.
+  * The Linux arm64-ancient build has reached end of security support
+    and has been removed.
 
- -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2026 11:22:28 -0400
+ -- Joey Hess <id@joeyh.name>  Tue, 08 Dec 2026 15:38:01 -0400
 
 git-annex (10.20261113) upstream; urgency=medium
 

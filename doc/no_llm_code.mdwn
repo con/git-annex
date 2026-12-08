@@ -83,6 +83,8 @@ in order to prevent such dependencies using the newer version.
 
 [First LLM generated code](https://github.com/yesodweb/persistent/commit/ac0a8698f38ae3b07acdacf0ce236d7fc73bb077)
 
+(See also sqlite below.)
+
 ### warp
 
 [warp](https://hackage.haskell.org/package/warp) since 3.4.11
@@ -174,6 +176,15 @@ is a way that makes them not be a potential license problem.
 which was merged into gitk upstream of git and so avoided git's policy.
 
 git-annex supports git back to 2.22.
+
+### sqlite
+
+sqlite after 3.54.1
+
+[source](https://hackernoon.com/the-last-human-release-of-sqlite)
+
+The LLM free version of persistent-sqlite embeds an older version
+of sqlite, 3.43.1, unless built with the systemlib flag.
 
 ## previous dependencies that contained LLM generated code
 

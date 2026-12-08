@@ -23,3 +23,5 @@ worth doing a build just for old android phones any longer. --[[Joey]]
 > > > makes sense, so documented that it is end of life but didn't remove
 > > > yet.
 > > > --[[Joey]]
+
+> removed [[done]] --[[Joey]]
