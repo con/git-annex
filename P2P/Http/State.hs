@@ -133,13 +133,18 @@ getPerRepoServerState mstv su prepareforuse = go update
 
 	addst r = atomically $ do
 		mst <- takeTMVar mstv
-		addst' mst r
+		-- Putting the larger map first is more
+		-- efficient as M.union traverses the second map.
+		let !m = M.union
+			(M.fromList (servedRepoAssoc r))
+			(servedRepos mst)
+		let !mst' = mst { servedRepos = m }
+		addst' mst' r
 
 	addst' mst r = case takeLRU (activeRepos mst) (repoPath r) of
 		(lru, Just st) -> do
 			let !lru' = addLRU lru (repoPath r) st
-			putTMVar mstv $
-				mst { activeRepos = lru' }
+			putTMVar mstv $ mst { activeRepos = lru' }
 			prepareforuse st
 			return (Right st)
 		(lru, Nothing) -> do
@@ -354,7 +359,8 @@ mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [Serv
 mkP2PHttpServerState opts h servedrepos = do
 	updatesem <- newTMVarIO ()
 	return $ P2PHttpServerState
-		{ servedRepos = M.fromList $ concatMap mkmap servedrepos
+		{ servedRepos = M.fromList $
+			concatMap servedRepoAssoc servedrepos
 		, activeRepos = emptyLRU
 		, maxActiveRepos = maxactivereposOpt opts
 		, updateRepos = updateReposOpt opts
@@ -362,10 +368,6 @@ mkP2PHttpServerState opts h servedrepos = do
 		, startPerRepoServerState = mkPerRepoServerState opts
 		, repoIndexHandle = h
 		}
-  where
-	mkmap servedrepo = zip
-		(servedRepoUUIDs servedrepo)
-		(repeat servedrepo)
 
 mkPerRepoServerState
 	:: PerRepoServerStateOpts

@@ -22,3 +22,6 @@ data ServedRepo = ServedRepo
 servedRepoUUIDs :: ServedRepo -> [UUID]
 servedRepoUUIDs r = repoUUID r 
 	: map proxyRemoteUUID (maybe [] S.toList (repoProxies r))
+
+servedRepoAssoc :: ServedRepo -> [(UUID, ServedRepo)]
+servedRepoAssoc r = zip (servedRepoUUIDs r) (repeat r)

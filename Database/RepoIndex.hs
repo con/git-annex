@@ -19,6 +19,7 @@ module Database.RepoIndex (
 	RepoIndexHandle,
 	ServedRepoCache(..),
 	mkServedRepoCache,
+	withDb,
 	openDb,
 	closeDb,
 	recordServedRepo,
@@ -106,6 +107,9 @@ instance PersistField ProxyField where
 	 	go :: Either T.Text (UUID, SByteString)
 		go = fromPersistValue v
 		mkproxy (u, SByteString n) = ProxyField (Proxy u (decodeBS n))
+
+withDb :: OsPath -> (RepoIndexHandle -> IO a) -> IO a
+withDb p = bracket (openDb p) closeDb
 
 {- Opens the database, creating it if it doesn't exist yet. -}
 openDb :: OsPath -> IO RepoIndexHandle

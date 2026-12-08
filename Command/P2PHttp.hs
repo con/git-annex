@@ -203,28 +203,49 @@ startAnnex o
 
 startIO :: Options -> IO ()
 startIO o
-	| null (directoryOption o) = runServer o =<< mkserverstate listIndex
-	| addIndexOption o = do
-		error "TODO" -- XXX
+	| addIndexOption o = add
 	| otherwise = case removeIndexOption o of
 		Just p -> removeIndex o (toOsPath p)
-		Nothing -> runServer o =<< mkserverstate
-			(const $ findServedRepos o)
+		Nothing -> go
   where
-	mkserverstate listrepos = do
+	add
+		| null (directoryOption o) =
+				giveup "Provide --directory to specify which git-annex repositories to add to the index."
+		| otherwise =
+			addIndex o $ \dbh ->
+				forM_ (directoryOption o) $
+					addDirectoryIndex dbh . toOsPath
+
+	go
+		| null (directoryOption o) =
+			case indexLocationOption o of
+				Nothing -> giveup "Provide --directory or --indexlocation to specify which git-annex repositories to serve."
+				Just indexloc -> runindex indexloc
+		| otherwise = case indexLocationOption o of
+			Nothing -> runnoindex
+			Just indexloc -> runindex indexloc
+
+	runnoindex = run (findServedRepos o) (updateReposDirs o) Nothing
+	
+	runindex indexloc = withDb (toOsPath indexloc) $ \dbh ->
+		run
+			indexedServedRepos 
+			(updateReposIndex dbh (map toOsPath (directoryOption o)))
+			(Just dbh)
+
+	run listrepos updaterepos dbh = 
+		runServer o =<< mkserverstate listrepos updaterepos dbh
+
+	mkserverstate listrepos updaterepos dbh = do
 		debugselector <- getDebugSelector
 		let debugenabled = case debugselector of
 			NoDebugSelector -> False
 			DebugSelector _ -> True
 		jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
 		opts <- mkPerRepoServerStateOpts
-			jobscounter (updateReposDirs o)
+			jobscounter updaterepos
 			debugenabled debugselector o
-		dbh <- case indexLocationOption o of
-			Nothing -> return Nothing
-			Just indexloc -> Just
-				<$> openDb (toOsPath indexloc)
-		repos <- listrepos dbh
+		repos <- listrepos
 		mkP2PHttpServerState opts dbh repos
 
 -- Disable Warp's slowloris attack prevention. Since the web server
@@ -355,8 +376,31 @@ getAuthEnv = do
 singleServedRepo :: Git.Repo -> IO ServedRepo
 singleServedRepo repo = getServedRepo (Git.repoPath repo) repo
 
--- XXX can be sped up by using the RepoIndexHandle to avoid rescanning
--- unchanged repos.
+-- Use only repos that are listed in the index.
+-- They are not listed here, instead will be loaded on demand.
+indexedServedRepos :: IO [ServedRepo]
+indexedServedRepos = return []
+
+-- Scan the directories for new/changed/deleted repositories,
+-- update the index, and return an UpdateResult.
+updateReposIndex
+	:: RepoIndexHandle
+	-> [OsPath]
+	-> M.Map UUID ServedRepo
+	-- ^ This is not used, because when indexedServedRepos was used,
+	-- the servedRepos map does not contain every ServedRepo that
+	-- is in the index.
+	-> IO UpdateResult
+updateReposIndex _ [] _ = return $ UpdateResult []
+updateReposIndex indexhandle dirs _ = do
+	undefined -- XXX
+
+-- Scan the directories for new/changed/deleted repositories, update
+-- the index, and return an UpdateResult.
+addDirectoryIndex :: RepoIndexHandle -> OsPath -> IO ()
+addDirectoryIndex indexhandle dir = void $
+	updateReposIndex indexhandle [dir] mempty
+
 findServedRepos :: Options -> IO [ServedRepo]
 findServedRepos o = do
 	files <- concat
@@ -381,9 +425,24 @@ findServedRepos o = do
 					(const (return []))
 				)
 
-listIndex :: Maybe RepoIndexHandle -> IO [ServedRepo]
-listIndex Nothing = giveup "Use --directory or --indexlocation to specify which git-annex repositories to serve."
-listIndex (Just dbh) = undefined -- XXX
+noUpdateRepos :: UpdateRepos
+noUpdateRepos _ = return (UpdateResult [])
+
+updateReposDirs :: Options -> UpdateRepos
+updateReposDirs o m = go M.empty <$> findServedRepos o
+  where
+	go m' [] =
+		let s = S.fromList $ M.toList m
+		    s' = S.fromList $ M.toList m'
+		    added = map (uncurry AddedRepo)
+			(S.toList $ S.difference s' s)
+		    removed = map (uncurry RemovedRepo)
+			(S.toList $ S.difference s s')
+		in UpdateResult $ removed ++ added
+	go m' (servedrepo:rest) =
+		let m'' = foldl (\n u -> M.insert u servedrepo n) m'
+			(servedRepoUUIDs servedrepo)
+		in go m'' rest
 
 mkPerRepoServerStateOpts
 	:: JobsCounter
@@ -420,34 +479,15 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 	verifyPerRepoServerStateOpts opts
 	return opts
 
-noUpdateRepos :: UpdateRepos
-noUpdateRepos _ = return (UpdateResult [])
-
-updateReposDirs :: Options -> UpdateRepos
-updateReposDirs o m = go M.empty <$> findServedRepos o
-  where
-	go m' [] =
-		let s = S.fromList $ M.toList m
-		    s' = S.fromList $ M.toList m'
-		    added = map (uncurry AddedRepo)
-			(S.toList $ S.difference s' s)
-		    removed = map (uncurry RemovedRepo)
-			(S.toList $ S.difference s s')
-		in UpdateResult $ removed ++ added
-	go m' (servedrepo:rest) =
-		let m'' = foldl (\n u -> M.insert u servedrepo n) m'
-			(servedRepoUUIDs servedrepo)
-		in go m'' rest
-
 addIndex :: Options -> (RepoIndexHandle -> IO ()) -> IO ()
 addIndex o a = case indexLocationOption o of
 	Nothing -> giveup "Provide a --indexlocation to use --addindex"
-	Just dbloc -> bracket (openDb $ toOsPath dbloc) closeDb a
+	Just dbloc -> withDb (toOsPath dbloc) a
 
 removeIndex :: Options -> OsPath -> IO ()
 removeIndex o p = case indexLocationOption o of
 	Nothing -> giveup "Provide a --indexlocation to use --removeindex"
-	Just dbloc -> bracket (openDb $ toOsPath dbloc) closeDb $ \dbh -> do
+	Just dbloc -> withDb (toOsPath dbloc) $ \dbh -> do
 		p' <- absPath p
 		lookupServedRepoPath dbh p'
 			>>= maybe noop (removeServedRepo dbh)
