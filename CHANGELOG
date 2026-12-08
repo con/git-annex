@@ -1,4 +1,4 @@
-git-annex (10.20261114) UNRELEASED; urgency=medium
+git-annex (10.20261108) upstream; urgency=medium
 
   * p2phttp: Change --jobs to be the total number of concurrent jobs
     across all repositories being served, rather than the old behavior
@@ -23,7 +23,7 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
   * The Linux arm64-ancient build has reached end of security support
     and has been removed.
 
- -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2026 11:22:28 -0400
+ -- Joey Hess <id@joeyh.name>  Tue, 08 Dec 2026 15:38:01 -0400
 
 git-annex (10.20261113) upstream; urgency=medium
 
