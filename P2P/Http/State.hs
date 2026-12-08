@@ -255,7 +255,7 @@ getPerRepoServerState mstv su prepareforuse = go update
 		forM_ oldsts $ \(oldst, oldr) -> do
 			debug "P2P.Http" $ concat
 				[ "Rescan found a change to repository "
-				, fromOsPath (repoPath oldr)
+				, fromOsPath oldr
 				]
 			-- If a changed repo is still in use, avoid
 			-- blocking waiting for shutdown. This does mean
@@ -267,14 +267,14 @@ getPerRepoServerState mstv su prepareforuse = go update
 				perRepoServerStateShutdown oldst
 
 	applychanges [] m s = (m, s)
-	applychanges (AddedRepo u' p:cs) m s = 
-		applychanges cs (M.insert u' p m) (S.insert p s)
+	applychanges (AddedRepo u' sr:cs) m s = 
+		applychanges cs (M.insert u' sr m) (S.insert (repoPath sr) s)
 	applychanges (RemovedRepo u' p:cs) m s =
 		applychanges cs (M.delete u' m) (S.insert p s)
 
 	removechangedrepos sts [] lru = (lru, sts)
 	removechangedrepos sts (r:rs) lru =
-		case takeLRU lru (repoPath r) of
+		case takeLRU lru r of
 			(lru', Nothing) ->
 				removechangedrepos sts rs lru'
 			(lru', Just oldst) ->

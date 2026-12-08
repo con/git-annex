@@ -38,6 +38,6 @@ data RepoChange
 	-- ^ This can be the addition of a new repo, a repo being replaced
 	-- with a new one with a different UUID, or the addition of a
 	-- new proxy to an existing repo.
-	| RemovedRepo UUID ServedRepo
+	| RemovedRepo UUID OsPath
 	-- ^ This can be the removal of a repo, or the removal of a proxy
-	-- from a repo.
+	-- from a repo. The OsPath is the repoPath.

@@ -84,7 +84,7 @@ updateReposDirs dirs m = go M.empty <$> findServedRepos dirs
 		    s' = S.fromList $ M.toList m'
 		    added = map (uncurry AddedRepo)
 			(S.toList $ S.difference s' s)
-		    removed = map (uncurry RemovedRepo)
+		    removed = map (\(u, sr) -> RemovedRepo u (repoPath sr))
 			(S.toList $ S.difference s s')
 		in UpdateResult $ removed ++ added
 	go m' (servedrepo:rest) =
