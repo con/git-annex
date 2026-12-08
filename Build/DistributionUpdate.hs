@@ -42,7 +42,7 @@ signingKey = "89C809CB"
 -- it in the repository.
 autobuilds :: [(URLString, OsPath)]
 autobuilds = 
-	(map linuxarch ["i386", "amd64", "armhf", "arm64", "arm64-ancient"]) ++
+	(map linuxarch ["i386", "amd64", "armhf", "arm64"]) ++
 	[ (autobuild "OSX/git-annex.dmg", literalOsPath "git-annex/OSX/current/git-annex.dmg")
 	, (autobuild "windows/git-annex-installer.exe", literalOsPath "git-annex/windows/current/git-annex-installer.exe")
 	]

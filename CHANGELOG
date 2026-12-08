@@ -20,6 +20,8 @@ git-annex (10.20261114) UNRELEASED; urgency=medium
     but also potentially other long-running git-annex commands.
   * Filter out any control characters from debug output.
   * Renamed Memory build flag to OldCrypton.
+  * The Linux arm64-ancient build has reached end of security support
+    and has been removed.
 
  -- Joey Hess <id@joeyh.name>  Mon, 16 Nov 2026 11:22:28 -0400
 
