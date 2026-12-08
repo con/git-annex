@@ -19,6 +19,8 @@ module Database.RepoIndex (
 	RepoIndexHandle,
 	ServedRepoCache,
 	mkServedRepoCache,
+	servedRepo,
+	isServedRepoCacheValid,
 	withDb,
 	openDb,
 	closeDb,
@@ -27,6 +29,7 @@ module Database.RepoIndex (
 	lookupServedRepoUUID,
 	lookupServedRepoUUID',
 	lookupServedRepoPath,
+	listServedRepos,
 ) where
 
 import qualified Database.Queue as H
@@ -64,14 +67,18 @@ Proxies
 -- A cached ServedRepo. A change to the git config file invalidates the
 -- cache, so the path to the file, and its InodeCache are also recorded.
 data ServedRepoCache = ServedRepoCache
-	{ servedRepo :: ServedRepo
-	, configFile :: OsPath
-	, configFileInodeCache :: InodeCache
+	{ servedRepo_ :: ServedRepo
+	, configFile_ :: OsPath
+	, configFileInodeCache_ :: InodeCache
 	}
 
+servedRepo :: ServedRepoCache -> ServedRepo
+servedRepo = servedRepo_
+
+-- Smart constructor. Ensures that the path to the repository is always
+-- absolute. And generates the inode cache of the git config file.
 mkServedRepoCache :: Git.Repo -> ServedRepo -> IO (Maybe ServedRepoCache)
 mkServedRepoCache r sr = do
-	-- Store absolute paths to the served repo.
 	absrepopath <- absPath (repoPath sr)
 	-- The path to the git config file is relative to
 	-- the served repo path, since that is usually the shortest
@@ -80,24 +87,33 @@ mkServedRepoCache r sr = do
 	genInodeCache gitconfig noTSDelta >>= \case
 		Nothing -> return Nothing
 		Just ic -> return $ Just $ ServedRepoCache
-			{ servedRepo = sr { repoPath = absrepopath }
-			, configFile = relgitconfig
-			, configFileInodeCache = ic
+			{ servedRepo_ = sr { repoPath = absrepopath }
+			, configFile_ = relgitconfig
+			, configFileInodeCache_ = ic
 			}
   where
 	gitconfig = Git.Config.file r
 
+-- Checks if the git config file is still in the same location
+-- and has not changed since the information was cached in the index.
+isServedRepoCacheValid :: ServedRepoCache -> IO Bool
+isServedRepoCacheValid sr = do
+	let gitconfig = repoPath (servedRepo_ sr) </> configFile_ sr
+	genInodeCache gitconfig noTSDelta >>= \case
+		Nothing -> return False
+		Just ic -> return (compareStrong ic (configFileInodeCache_ sr))
+
 toServedRepoCache :: Repos -> ServedRepoCache
 toServedRepoCache v = ServedRepoCache
-	{ servedRepo = ServedRepo
+	{ servedRepo_ = ServedRepo
 		{ repoPath = convpath (reposPath v)
 		, repoUUID = reposUuid v
 		, repoProxies = case reposProxies v of
 			[] -> Nothing
 			l -> Just $ S.fromList $ map fromProxyField l
 		}
-	, configFile = convpath (reposConfigFile v)
-	, configFileInodeCache =  reposConfigFileInodeCache v
+	, configFile_ = convpath (reposConfigFile v)
+	, configFileInodeCache_ = reposConfigFileInodeCache v
 	}
   where
 	convpath (SByteString p) = toOsPath p
@@ -140,14 +156,14 @@ recordServedRepo (RepoIndexHandle h) servedrepocache =
 			(repoUUID servedrepo)
 			proxyfields
 			configfile
-			(configFileInodeCache servedrepocache)
+			(configFileInodeCache_ servedrepocache)
 		void $ upsertBy
 			(RepoPathIndex repopath)
 			r
 			[ ReposUuid =. repoUUID servedrepo
 			, ReposProxies =. proxyfields
 			, ReposConfigFile =. configfile
-			, ReposConfigFileInodeCache =. configFileInodeCache servedrepocache
+			, ReposConfigFileInodeCache =. configFileInodeCache_ servedrepocache
 			]
 		deleteWhere [ ProxiesServedBy ==. repoUUID servedrepo ]
 		forM_ proxies $ \proxy ->
@@ -157,9 +173,9 @@ recordServedRepo (RepoIndexHandle h) servedrepocache =
   where
 	proxies = maybe [] S.toList (repoProxies servedrepo)
 	proxyfields = map ProxyField proxies
-	servedrepo = servedRepo servedrepocache
+	servedrepo = servedRepo_ servedrepocache
 	repopath = SByteString $ fromOsPath $ repoPath servedrepo
-	configfile = SByteString $ fromOsPath $ configFile servedrepocache
+	configfile = SByteString $ fromOsPath $ configFile_ servedrepocache
 
 removeServedRepo :: RepoIndexHandle -> ServedRepoCache -> IO ()
 removeServedRepo (RepoIndexHandle h) servedrepocache =
@@ -195,6 +211,11 @@ lookupServedRepoPath :: RepoIndexHandle -> OsPath -> IO (Maybe ServedRepoCache)
 lookupServedRepoPath (RepoIndexHandle h) p = H.queryDbQueue h $
 	fmap (toServedRepoCache . entityVal)
 		<$> getBy (RepoPathIndex $ SByteString (fromOsPath p))
+
+listServedRepos :: RepoIndexHandle -> IO [ServedRepoCache]
+listServedRepos (RepoIndexHandle h) = H.queryDbQueue h $
+	fmap (toServedRepoCache . entityVal)
+		<$> selectList [] []
 
 -- Commit queue after 1000 changes
 checkcommit :: H.QueueSize -> H.LastCommitTime -> IO Bool
