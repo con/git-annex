@@ -223,16 +223,16 @@ startIO o
 		| null (directoryOption o) =
 			case indexLocationOption o of
 				Nothing -> giveup "Provide --directory or --indexlocation to specify which git-annex repositories to serve."
-				Just indexloc -> runindex indexloc
+				Just indexloc -> runindex False indexloc
 		| otherwise = case indexLocationOption o of
 			Nothing -> runnoindex
-			Just indexloc -> runindex indexloc
+			Just indexloc -> runindex True indexloc
 	
 	dirs = map toOsPath $ directoryOption o
 
 	runnoindex = run (findServedRepos dirs) (updateReposDirs dirs) Nothing
 
-	runindex indexloc = withDb True (toOsPath indexloc) $ \dbh ->
+	runindex createdb indexloc = withDb createdb (toOsPath indexloc) $ \dbh ->
 		run indexedServedRepos 
 			(updateDirectoryIndex dbh dirs)
 			(Just dbh)
