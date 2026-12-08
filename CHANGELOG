@@ -1,4 +1,4 @@
-git-annex (10.20261108) upstream; urgency=medium
+git-annex (10.20261208) upstream; urgency=medium
 
   * p2phttp: Change --jobs to be the total number of concurrent jobs
     across all repositories being served, rather than the old behavior
