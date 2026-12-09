@@ -210,9 +210,11 @@ lookupServedRepoUUID' (RepoIndexHandle h) u = H.queryDbQueue h $
 		<$> getBy (RepoUUIDIndex u')
 
 lookupServedRepoPath :: RepoIndexHandle -> OsPath -> IO (Maybe ServedRepoCache)
-lookupServedRepoPath (RepoIndexHandle h) p = H.queryDbQueue h $
-	fmap (toServedRepoCache . entityVal)
-		<$> getBy (RepoPathIndex $ SByteString (fromOsPath p))
+lookupServedRepoPath (RepoIndexHandle h) p = do
+	p' <- absPath p
+	H.queryDbQueue h $
+		fmap (toServedRepoCache . entityVal)
+			<$> getBy (RepoPathIndex $ SByteString (fromOsPath p'))
 
 listServedRepos :: RepoIndexHandle -> IO [ServedRepoCache]
 listServedRepos (RepoIndexHandle h) = H.queryDbQueue h $
