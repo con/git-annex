@@ -58,7 +58,7 @@ Repos
   configFile SByteString
   configFileInodeCache InodeCache
   RepoPathIndex path
-  RepoUUIDIndex uuid
+  RepoUUIDIndex uuid path
 Proxies
   uuid UUID
   servedBy UUID
@@ -211,7 +211,7 @@ lookupServedRepoUUID' (RepoIndexHandle h) u = H.queryDbQueue h $
 				Nothing -> return Nothing
   where
 	getservedrepo u' = fmap (toServedRepoCache . entityVal)
-		<$> getBy (RepoUUIDIndex u')
+		<$> selectFirst [ReposUuid ==. u'] []
 
 lookupServedRepoPath :: RepoIndexHandle -> OsPath -> IO (Maybe ServedRepoCache)
 lookupServedRepoPath (RepoIndexHandle h) p = do
