@@ -1,6 +1,6 @@
 git-annex (10.20261209) UNRELEASED; urgency=medium
 
-  * p2phttp: Added support for an index to improve scan time
+  * p2phttp: An index can be enabled to improve performance
     when scaling to serve large numbers of repositories.
     Added options: --indexlocation, --addindex, --removeindex, and --listindex
 
