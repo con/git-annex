@@ -23,6 +23,10 @@ making Annex states for all of them. That blocks all other (new) requests
 until complete. It should be possible to avoid any blocking of requests
 for existing repos during that scan, and I think that should be done
 to avoid any chance of DOS attack. But also using the map will speed up
-the scan, and deman loading of Annex states will too. --[[Joey]]
+the scan, and demand loading of Annex states will too. --[[Joey]]
 
 [[!tag projects/INM7]]
+
+> Implemented --indexlocation and related options. When using
+> the index, p2phttp starts up immediately, without doing any scanning.
+> [[done]] --[[Joey]]
