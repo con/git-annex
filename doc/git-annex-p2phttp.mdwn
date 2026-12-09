@@ -153,26 +153,20 @@ convenient way to download the content of any key, by using the path
   noticed and served as quickly as the server can rescan the directory for
   changes. There is no need to restart the server.
 
-  When a git-annex repository is removed from the directory, the server
-  will stop serving it as well. This may not be immediate, as some files
-  in the deleted repository may still be open.
-
 * `--indexlocation=path`
 
   Serve each git-annex repository listed in the index.
   
   The index will be stored under the specified path, in a sqlite
   database named "annexrepoindex".
+
+  When this option is combined with `--directory`, the server scans
+  the directory for new repositories as needed and adds them to the index.
   
   Using this option without `--directory` avoids the overhead of scans of
-  repositories, which can prevent the server from quickly responding to
-  requests. Instead you must use `--addindex` to add repositories to the
+  repositories. Instead you must use `--addindex` to add repositories to the
   index. That can be done while the server is running to inform it about
   new repositories to serve.
-
-  When this option is combined with `--directory`, all repositories
-  in the directory are added to the index. The overhead of scans of
-  repositories is sigificantly reduced, but not completely avoided.
 
 * `--addindex`
 

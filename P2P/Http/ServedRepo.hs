@@ -28,37 +28,52 @@ singleServedRepo repo = getServedRepo (Git.repoPath repo) repo
 indexedServedRepos :: IO [ServedRepo]
 indexedServedRepos = return []
 
--- Scan the directories for new/changed/deleted repositories,
--- update the index, and return an UpdateResult.
-updateDirectoryIndex
-	:: RepoIndexHandle
-	-> [OsPath]
-	-> M.Map UUID ServedRepo
-	-- ^ This is not used, because when indexedServedRepos was used,
-	-- the servedRepos map does not contain every ServedRepo that
-	-- is in the index.
-	-> IO UpdateResult
-updateDirectoryIndex _ [] _ = return $ UpdateResult []
-updateDirectoryIndex indexhandle dirs _ = do
-	undefined -- XXX
-
--- Scan a directory for new/changed/deleted repositories and update
--- the index.
+-- Scan a directory for new/changed repositories and update
+-- the index. Does not remove deleted repositories from the index.
 addDirectoryIndex :: RepoIndexHandle -> OsPath -> IO ()
 addDirectoryIndex indexhandle dir = void $
 	updateDirectoryIndex indexhandle [dir] mempty
 
+-- Scan the directories for new/changed repositories,
+-- update the index, and return an UpdateResult.
+updateDirectoryIndex :: RepoIndexHandle -> [OsPath] -> UpdateRepos
+updateDirectoryIndex _ [] _ = return $ UpdateResult []
+updateDirectoryIndex indexhandle dirs _ = do
+	res <- walkReposInDirs dirs $ \p r ->
+		lookupServedRepoPath indexhandle p >>= \case
+			Nothing -> add p r
+			Just repocache -> 
+				ifM (isServedRepoCacheValid repocache)
+					( return Nothing
+					, add p r
+					)
+	return $ UpdateResult $ catMaybes res
+  where
+	add p r = tryNonAsync (getServedRepo p r) >>= \case
+		Right servedrepo ->
+			mkServedRepoCache r servedrepo >>= \case
+				Just repocache  -> do
+					recordServedRepo indexhandle repocache
+					return $ Just $ AddedRepo
+						(repoUUID servedrepo)
+						servedrepo
+				Nothing -> return Nothing
+		Left _ -> return Nothing
+
 -- Scan the directories for ServedRepos.
 findServedRepos :: [OsPath] -> IO [ServedRepo]
-findServedRepos dirs = do
-	files <- concat
-		<$> mapM dirContents dirs
-	concat <$> mapM go files
+findServedRepos dirs = walkReposInDirs dirs getServedRepo
+
+walkReposInDirs :: [OsPath] -> (OsPath -> Git.Repo -> IO a) -> IO [a]
+walkReposInDirs dirs repoaction = concat <$> mapM (walkReposInDir repoaction) dirs
+
+walkReposInDir :: (OsPath -> Git.Repo -> IO a) -> OsPath -> IO [a]
+walkReposInDir repoaction d = concat <$> (mapM go =<< dirContents d)
   where
 	go f = Git.Construct.checkForRepo f >>= \case
 		Just loc -> do
-			sr <- getServedRepo f (Git.Construct.newFrom loc)
-			return [sr]
+			r <- repoaction f (Git.Construct.newFrom loc)
+			return [r]
 		Nothing -> 
 			-- Avoid following symlinks, both to avoid
 			-- cycles and in case there is an unexpected
