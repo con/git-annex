@@ -13,9 +13,7 @@ import P2P.Http.Types.ServedRepo
 import Database.RepoIndex
 import qualified Git
 import qualified Git.Construct
-import qualified Utility.RawFilePath as R
 
-import System.PosixCompat.Files (isSymbolicLink)
 import qualified Data.Map as M
 import qualified Data.Set as S
 
@@ -68,28 +66,32 @@ findServedRepos :: [OsPath] -> IO [ServedRepo]
 findServedRepos dirs = walkReposInDirs dirs getServedRepo
 
 walkReposInDirs :: [OsPath] -> (OsPath -> Git.Repo -> IO a) -> IO [a]
-walkReposInDirs dirs repoaction = concat <$> mapM (walkReposInDir repoaction) dirs
-
-walkReposInDir :: (OsPath -> Git.Repo -> IO a) -> OsPath -> IO [a]
-walkReposInDir repoaction d = concat <$> (mapM go =<< dirContents d)
+walkReposInDirs dirs repoaction = gotop S.empty [] dirs
   where
-	go f = Git.Construct.checkForRepo f >>= \case
+	gotop _ c [] = do
+		return c
+	gotop s c (d:ds) = do
+		(s', c') <- go s c =<< dirContents d
+		gotop s' c' ds
+
+	go s c [] = return (s, c)
+	go s c (f:fs) = Git.Construct.checkForRepo f >>= \case
 		Just loc -> do
 			r <- repoaction f (Git.Construct.newFrom loc)
-			return [r]
-		Nothing -> 
-			-- Avoid following symlinks, both to avoid
-			-- cycles and in case there is an unexpected
-			-- symlink to some other directory we are not
-			-- supposed to serve.
-			ifM (isSymbolicLink <$> R.getSymbolicLinkStatus (fromOsPath f))
-				( return []
-				-- Ignore any errors getting the contents of a
-				-- subdirectory.
-				, catchNonAsync
-					(concat <$> (mapM go =<< dirContents f))
-					(const (return []))
-				)
+			go s (r:c) fs
+		Nothing -> do
+			f' <- canonicalizePath f
+			-- Avoid following symlink loops, eg foo -> .
+			if S.member f' s
+				then go s c fs
+				else do
+					let s' = S.insert f' s
+					-- Ignore any errors getting the
+					-- contents of a subdirectory.
+					(s'', c') <- catchNonAsync
+						(go s' c =<< dirContents f)
+						(const (return (s', c)))
+					go s'' c' fs
 
 noUpdateRepos :: UpdateRepos
 noUpdateRepos _ = return (UpdateResult [])
