@@ -29,12 +29,10 @@ import Annex.Action
 import Utility.LRU
 import Utility.ThreadScheduler
 import Utility.Debug
-import Logs.Proxy
 import Types.Concurrency
 import Types.Messages
 import Database.RepoIndex
 import qualified Annex.Branch
-import qualified Git
 import qualified Git.Construct
 
 import Servant
@@ -341,27 +339,6 @@ verifyPerRepoServerStateOpts opts
 	| otherwise = noop
   where
 	njobs = sizeJobsCounter (jobscounterOpt opts)
-
-getServedRepo :: OsPath -> Git.Repo -> IO ServedRepo
-getServedRepo repopath r = fst <$> getServedRepo' repopath r
-
--- The returned Git.Repo has been passed through Annex.new.
-getServedRepo' :: OsPath -> Git.Repo -> IO (ServedRepo, Git.Repo)
-getServedRepo' repopath r = do
-	strd <- Annex.new r
-	Annex.eval strd $ do
-		u <- getUUID
-		proxies <- M.lookup u <$> getProxies
-		r' <- Annex.gitRepo
-		quiesce True
-		return
-			( ServedRepo
-				{ repoPath = repopath
-				, repoUUID = u
-				, repoProxies = proxies
-				}
-			, r'
-			)
 
 mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO P2PHttpServerState
 mkP2PHttpServerState opts h servedrepos = do

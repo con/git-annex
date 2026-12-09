@@ -26,7 +26,6 @@ import Utility.Debug
 import Annex.UUID
 import Annex.Concurrent
 import Types.Concurrency
-import qualified Git
 import qualified Annex
 import Utility.FileMode
 
@@ -197,11 +196,7 @@ startAnnex o
 		liftIO $ runServer o st
 	addindex = do
 		r <- Annex.gitRepo
-		liftIO $ addIndex o $ \dbh ->
-			getServedRepo (Git.repoPath r) r >>=
-				mkServedRepoCache r >>= \case
-					Just sr -> recordServedRepo dbh sr
-					Nothing -> giveup $ "Unable to stat git config file"
+		liftIO $ addIndex o $ addRepoIndex r
 
 startIO :: Options -> IO ()
 startIO o

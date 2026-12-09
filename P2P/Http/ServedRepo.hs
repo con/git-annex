@@ -8,11 +8,15 @@
 module P2P.Http.ServedRepo where
 
 import Command hiding (jobsOption, cpusOption)
-import P2P.Http.Server
 import P2P.Http.Types.ServedRepo
 import Database.RepoIndex
+import qualified Annex
 import qualified Git
 import qualified Git.Construct
+import Logs.Proxy
+import Annex.UUID
+import Annex.Action
+import Annex.BranchState
 
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -25,6 +29,14 @@ singleServedRepo repo = getServedRepo (Git.repoPath repo) repo
 -- They are not listed here, instead will be loaded on demand.
 indexedServedRepos :: IO [ServedRepo]
 indexedServedRepos = return []
+
+-- Adds a single repo to the index.
+addRepoIndex :: Git.Repo -> RepoIndexHandle -> IO ()
+addRepoIndex r indexhandle = 
+	getServedRepo (Git.repoPath r) r >>=
+			mkServedRepoCache r >>= \case
+				Just sr -> recordServedRepo indexhandle sr
+				Nothing -> giveup $ "Unable to stat git config file"
 
 -- Scan a directory for new/changed repositories and update
 -- the index. Does not remove deleted repositories from the index.
@@ -111,3 +123,24 @@ updateReposDirs dirs m = go M.empty <$> findServedRepos dirs
 		let m'' = foldl (\n u -> M.insert u servedrepo n) m'
 			(servedRepoUUIDs servedrepo)
 		in go m'' rest
+
+getServedRepo :: OsPath -> Git.Repo -> IO ServedRepo
+getServedRepo repopath r = fst <$> getServedRepo' repopath r
+
+-- The returned Git.Repo has been passed through Annex.new.
+getServedRepo' :: OsPath -> Git.Repo -> IO (ServedRepo, Git.Repo)
+getServedRepo' repopath r = do
+	strd <- Annex.new r
+	Annex.eval strd $ do
+		u <- getUUID
+		proxies <- M.lookup u <$> getProxies
+		r' <- Annex.gitRepo
+		quiesce True
+		return
+			( ServedRepo
+				{ repoPath = repopath
+				, repoUUID = u
+				, repoProxies = proxies
+				}
+			, r'
+			)
