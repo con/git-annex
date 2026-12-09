@@ -49,9 +49,9 @@ updateDirectoryIndex indexhandle dirs _ = do
 					)
 	return $ UpdateResult $ catMaybes res
   where
-	add p r = tryNonAsync (getServedRepo p r) >>= \case
-		Right servedrepo ->
-			mkServedRepoCache r servedrepo >>= \case
+	add p r = tryNonAsync (getServedRepo' p r) >>= \case
+		Right (servedrepo, r') ->
+			mkServedRepoCache r' servedrepo >>= \case
 				Just repocache  -> do
 					recordServedRepo indexhandle repocache
 					return $ Just $ AddedRepo
