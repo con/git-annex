@@ -47,7 +47,10 @@ updateDirectoryIndex indexhandle dirs _ = do
 					( return Nothing
 					, add p r
 					)
-	return $ UpdateResult $ catMaybes res
+	let r = catMaybes res
+	unless (null r) $
+		flushDb indexhandle
+	return $ UpdateResult r
   where
 	add p r = tryNonAsync (getServedRepo' p r) >>= \case
 		Right (servedrepo, r') ->

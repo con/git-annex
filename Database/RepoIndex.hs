@@ -24,6 +24,7 @@ module Database.RepoIndex (
 	withDb,
 	openDb,
 	closeDb,
+	flushDb,
 	recordServedRepo,
 	removeServedRepo,
 	lookupServedRepoUUID,
@@ -149,6 +150,9 @@ openDb createdb parentdir = do
 
 closeDb :: RepoIndexHandle -> IO ()
 closeDb (RepoIndexHandle h) = H.closeDbQueue h
+
+flushDb :: RepoIndexHandle -> IO ()
+flushDb (RepoIndexHandle h) = H.flushDbQueue h
 
 {- Adds or updates a ServedRepo. -}
 recordServedRepo :: RepoIndexHandle -> ServedRepoCache -> IO ()
