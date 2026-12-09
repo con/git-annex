@@ -132,6 +132,10 @@ getServedRepo' :: OsPath -> Git.Repo -> IO (ServedRepo, Git.Repo)
 getServedRepo' repopath r = do
 	strd <- Annex.new r
 	Annex.eval strd $ do
+		-- This speeds up reading the git-annex branch,
+		-- by avoiding Annex.Branch.update doing anything.
+		enableInteractiveBranchAccess
+
 		u <- getUUID
 		proxies <- M.lookup u <$> getProxies
 		r' <- Annex.gitRepo
