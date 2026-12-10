@@ -1,0 +1,11 @@
+[[!comment format=mdwn
+ username="Basile.Pinsard"
+ avatar="http://cdn.libravatar.org/avatar/87e1f73acf277ad0337b90fc0253c62e"
+ subject="recent git-annex: fsck only tries a single hashdir method!?"
+ date="2026-12-10T20:00:32Z"
+ content="""
+I was running a test recently, `fsck` (with or without `--fast` ) fails and debug shows it only tries one dirhash method, while I am able to `get` that same file from the remote, and debug shows it tries 2 dirhash methods before succeeding to get. 
+Did anything changed in the code that would explain that? 
+On 10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb here.
+Thanks!
+"""]]
