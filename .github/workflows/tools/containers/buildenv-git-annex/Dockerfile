@@ -127,3 +127,23 @@ RUN set -ex; \
         ghc-pkg field "$1" version; \
         rm -rf "/tmp/$1"*; \
     done
+
+# git-annex's TastyTap build flag (automatic as well, in 10.20261005+) needs
+# tasty-tap, which Debian does not package.  With it `git annex test --tap`
+# and `git annex testremote --tap` are available.  It only needs tasty (in
+# the build-deps) and GHC boot packages.
+# Drop once Debian provides libghc-tasty-tap-dev.
+ARG TASTY_TAP_VERSION=0.1.0
+ARG TASTY_TAP_SHA256=a89b95be4c3a3826a3b4ad51015b30de1ee409c095785d1ff62ee8d841bb279a
+RUN set -ex; \
+    cd /tmp; \
+    curl -fsSL -o tasty-tap.tar.gz "https://hackage.haskell.org/package/tasty-tap-${TASTY_TAP_VERSION}/tasty-tap-${TASTY_TAP_VERSION}.tar.gz"; \
+    echo "${TASTY_TAP_SHA256}  tasty-tap.tar.gz" | sha256sum -c -; \
+    tar xzf tasty-tap.tar.gz; \
+    cd "tasty-tap-${TASTY_TAP_VERSION}"; \
+    printf 'import Distribution.Simple\nmain = defaultMain\n' > Setup.hs; \
+    runghc Setup.hs configure --global --prefix=/usr/local; \
+    runghc Setup.hs build; \
+    runghc Setup.hs install; \
+    ghc-pkg field tasty-tap version; \
+    cd /; rm -rf /tmp/tasty-tap*
