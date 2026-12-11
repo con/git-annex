@@ -100,13 +100,6 @@ first "/~/" or "/~user/" is expanded to the specified home directory.
 
   Currently used fields are autoinit= and remoteuuid=
 
-# HOOK
-
-After content is received or dropped from the repository by git-annex-shell,
-it runs a hook, `.git/hooks/annex-content` (or `hooks/annex-content` on a bare
-repository). The hook is not currently passed any information about what
-changed.
-
 # ENVIRONMENT
 
 * GIT_ANNEX_SHELL_READONLY
