@@ -1,0 +1,7 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 1"""
+ date="2026-12-11T15:03:24Z"
+ content="""
+Thanks for finding that commit. `git-annex drop` is also affected.
+"""]]
