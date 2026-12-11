@@ -12,10 +12,7 @@ to query since it walks the object directory tree.
 Also both of the above omit the size of keys w/o a stated size.
 A quota needs to include the actual file size of such keys.
 
-And this should also handle partially transferred objects. It would be
-possible to count each chunk as it's received, and update the value
-stored on disk after each megabyte or gigabyte. (Make the update granularity
-tunable with a git config.)
+And this should also handle partially transferred objects.
 
 This is complicated by concurrency. For example 2 processes can both drop
 the same key at the same time and both succeed, so if both update the

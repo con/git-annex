@@ -1,0 +1,19 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 2"""
+ date="2026-12-11T14:51:41Z"
+ content="""
+The number could be updated when "DATA n" is received by the P2P protocol.
+
+That will handle unsized keys.
+
+If a transfer is interrupted part way, subtract the number of bytes
+of the data that were not received.
+
+Updating the number at DATA also makes that a natural point that
+could be used to enforce a quota. Unfortunately all that the P2P protocol
+allows would be to drop the connection if the DATA is too large.
+
+It would be possible though, for sized keys, for the quota to be checked
+at PUT time, using ERROR if it will be exeeded.
+"""]]
