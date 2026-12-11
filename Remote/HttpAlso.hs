@@ -125,7 +125,7 @@ httpAlsoSetup ss (Just u) _ _ c gc = do
 
 downloadKey :: RemoteGitConfig -> Maybe URLString -> LearnedLayout -> Retriever
 downloadKey gc baseurl ll = fileRetriever' $ \dest key p iv ->
-	downloadAction gc dest p iv (keyUrlAction baseurl ll key)
+	downloadAction gc dest p iv (keyUrlAction baseurl ll key (const True))
 
 retriveExportHttpAlso :: RemoteGitConfig -> Maybe URLString -> Key -> ExportLocation -> OsPath -> MeterUpdate -> Annex Verification
 retriveExportHttpAlso gc baseurl key loc dest p = do
@@ -139,8 +139,8 @@ downloadAction gc dest p iv run =
 			>>= either giveup (const (return ()))
 
 checkKey :: RemoteGitConfig -> Maybe URLString -> LearnedLayout -> CheckPresent
-checkKey gc baseurl ll key =
-	either giveup return =<< keyUrlAction baseurl ll key (checkKey' gc key)
+checkKey gc baseurl ll key = either giveup return 
+	=<< keyUrlAction baseurl ll key (== True) (checkKey' gc key)
 
 checkKey' :: RemoteGitConfig -> Key -> URLString -> Annex (Either String Bool)
 checkKey' gc key url = 
@@ -162,14 +162,18 @@ keyUrlAction
 	:: Maybe URLString
 	-> LearnedLayout
 	-> Key
+	-> (a -> Bool)
 	-> (URLString -> Annex (Either String a))
 	-> Annex (Either String a)
-keyUrlAction (Just baseurl) ll key downloader =
+keyUrlAction (Just baseurl) ll key checkresult downloader =
 	liftIO (readTVarIO ll) >>= \case
 		Just learned -> go Nothing False [learned]
 		Nothing -> go Nothing True (supportedLayouts baseurl)
   where
-	go err learn [] = go' err learn [] []
+	go err learn [] = go' err learn [] [] >>= \case
+		Right a -> return (Right a)
+		Left (Left err') -> return (Left err')
+		Left (Right a) -> return (Right a)
 	go err learn (layouts:rest) = go' err learn layouts [] >>= \case
 		Right a -> return (Right a)
 		Left err' -> go (Just err') learn rest
@@ -178,14 +182,16 @@ keyUrlAction (Just baseurl) ll key downloader =
 	go' Nothing _ [] _ = error "internal"
 	go' _err learn (layout:rest) prevs = 
 		downloader (layout key) >>= \case
-			Right a -> do
-				when learn $ do
-					let learned = layout:prevs++rest
-					liftIO $ atomically $
-						writeTVar ll (Just learned)
-				return (Right a)
-			Left err -> go' (Just err) learn rest (layout:prevs)
-keyUrlAction Nothing _ _ _ = noBaseUrlError
+			Right a
+				| checkresult a -> do
+					when learn $ do
+						let learned = layout:prevs++rest
+						liftIO $ atomically $
+							writeTVar ll (Just learned)
+					return (Right a)
+				| otherwise -> go' (Just (Right a)) learn rest (layout:prevs)
+			Left err -> go' (Just (Left err)) learn rest (layout:prevs)
+keyUrlAction Nothing _ _ _ _ = noBaseUrlError
 
 exportLocationUrlAction
 	:: Maybe URLString

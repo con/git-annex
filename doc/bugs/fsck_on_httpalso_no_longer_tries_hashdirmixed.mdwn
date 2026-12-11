@@ -88,3 +88,5 @@ It points to 5d1baa50267413f963ccf0432718910bf560dae0 introducing the bug while 
 
 
 Yes indeed, git-annex and datalad all the way. :D 
+
+> [[fixed|done]] --[[Joey]]

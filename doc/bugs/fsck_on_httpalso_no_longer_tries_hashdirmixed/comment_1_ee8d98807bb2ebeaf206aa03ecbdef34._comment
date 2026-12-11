@@ -4,4 +4,9 @@
  date="2026-12-11T15:03:24Z"
  content="""
 Thanks for finding that commit. `git-annex drop` is also affected.
+
+I've fixed this bug. 
+
+It's worth noting that, before that commit broke it, it was broken in the
+opposite direction and would treat content as present when it was not!
 """]]
