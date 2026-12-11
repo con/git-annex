@@ -1,0 +1,8 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 2"""
+ date="2026-12-11T14:30:49Z"
+ content="""
+Unfortunately this hook got lost in version 8.20211011, and I don't
+currently plan to bring it back.
+"""]]
