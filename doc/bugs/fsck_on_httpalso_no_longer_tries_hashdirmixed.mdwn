@@ -1,0 +1,90 @@
+### Please describe the problem in your own words.
+(opening a proper bug report here as I am not sure the convo [here](https://git-annex.branchable.com/special_remotes/httpalso/) is tracked )
+
+
+Running fsck on a httpalso remote that is providing access to a remote that is a bare git repo with annex object (datalad ria-store), no longer tries hashdirmixed after trying regular hashdir method and mark files as missing in the remote.
+
+
+### What steps will reproduce the problem?
+
+With git-annex from 10.20260316 to 10.20261208, bug was not present in 10.20260213. Noticed after updating the container than run a github action on our datasets.
+
+
+```
+git clone https://github.com/courtois-neuromod/mario.timeseries.git
+cd mario.timeseries
+git-annex init 
+
+git-annex get -d --from conp-ria-storage-http  timeseries/schaefer1000/sub-01/sub-01_task-mario_space-MNI152NLin2009cAsym_label-GMfromTemplate_desc-indivFunc_mask.nii.gz
+.
+.
+.
+get timeseries/schaefer1000/sub-01/sub-01_task-mario_space-MNI152NLin2009cAsym_label-GMfromTemplate_desc-indivFunc_mask.nii.gz (from conp-ria-storage-http...)
+[2026-12-10 21:00:54.601650164] (Utility.Url) Request {
+  host                 = "sftp.conp.ca"
+  port                 = 443
+  secure               = True
+  requestHeaders       = [("Accept-Encoding","identity"),("User-Agent","git-annex/10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb")]
+  path                 = "/users/cneuromod/ria-conp/ff9/f415c-e6ba-47a3-9be2-27d5762fbc61/annex/objects/49c/853/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz"
+  queryString          = ""
+  method               = "GET"
+  proxy                = Nothing
+  rawBody              = False
+  redirectCount        = 10
+  responseTimeout      = ResponseTimeoutDefault
+  requestVersion       = HTTP/1.1
+  proxySecureMode      = ProxySecureWithConnect
+}
+
+[2026-12-10 21:00:54.855927895] (Utility.Url) Request {
+  host                 = "sftp.conp.ca"
+  port                 = 443
+  secure               = True
+  requestHeaders       = [("Accept-Encoding","identity"),("User-Agent","git-annex/10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb")]
+  path                 = "/users/cneuromod/ria-conp/ff9/f415c-e6ba-47a3-9be2-27d5762fbc61/annex/objects/19/fW/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz"
+  queryString          = ""
+  method               = "GET"
+  proxy                = Nothing
+  rawBody              = False
+  redirectCount        = 10
+  responseTimeout      = ResponseTimeoutDefault
+  requestVersion       = HTTP/1.1
+  proxySecureMode      = ProxySecureWithConnect
+}
+
+
+git-annex fsck -d --fast --from conp-ria-storage-http  timeseries/schaefer1000/sub-01/sub-01_task-mario_space-MNI152NLin2009cAsym_label-GMfromTemplate_desc-indivFunc_mask.nii.gz
+
+
+
+fsck timeseries/schaefer1000/sub-01/sub-01_task-mario_space-MNI152NLin2009cAsym_label-GMfromTemplate_desc-indivFunc_mask.nii.gz [2026-12-10 21:05:03.598471648] (Utility.Url) Request {
+  host                 = "sftp.conp.ca"
+  port                 = 443
+  secure               = True
+  requestHeaders       = [("Accept-Encoding",""),("User-Agent","git-annex/10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb")]
+  path                 = "/users/cneuromod/ria-conp/ff9/f415c-e6ba-47a3-9be2-27d5762fbc61/annex/objects/49c/853/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz/MD5E-s60106--e9a6f5f3026e29ca3d2984b8d4be90ce.nii.gz"
+  queryString          = ""
+  method               = "HEAD"
+  proxy                = Nothing
+  rawBody              = False
+  redirectCount        = 10
+  responseTimeout      = ResponseTimeoutDefault
+  requestVersion       = HTTP/1.1
+  proxySecureMode      = ProxySecureWithConnect
+}
+
+(fixing location log) [2026-12-10 21:05:34.039767008] (Annex.Branch)
+```
+
+### What version of git-annex are you using? On what operating system?
+
+10.20261208
+
+### Please provide any additional information below.
+
+It points to 5d1baa50267413f963ccf0432718910bf560dae0 introducing the bug while fixing others.
+
+### Have you had any luck using git-annex before? (Sometimes we get tired of reading bug reports all day and a lil' positive end note does wonders)
+
+
+Yes indeed, git-annex and datalad all the way. :D 
