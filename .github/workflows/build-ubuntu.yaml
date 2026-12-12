@@ -389,6 +389,8 @@ jobs:
 
           # With TAP output the "Summarize test results" step below can tell
           # which tests failed, or which one was running when the timeout hit.
+          # It also decides whether the tests passed: with --tap git-annex
+          # exits with 0 regardless (con/git-annex#314).
           # --tap makes the tests run one at a time, so they take a few
           # times longer than with the default one job per CPU core.
           timeout 3600 git annex test --tap "${test_opts[@]:-}" | tee "$TAP_FILE"

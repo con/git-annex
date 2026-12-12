@@ -11,8 +11,9 @@ order, each followed by its description as "# " lines.  So output which stops
 short of the plan tells which test was running when the test suite got killed
 (e.g. by `timeout`) or crashed.
 
-The exit code is 0 unless the input could not be read: whether the tests
-passed is decided by the exit code of `git annex test` itself.
+The exit code is 1 if a test failed or the output is incomplete: `git annex
+test --tap` itself exits with 0 regardless of the outcome
+(https://github.com/con/git-annex/issues/314).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from collections.abc import Iterable
 from html import escape
 import os
 import re
+import sys
 from typing import NamedTuple
 
 # GitHub shows at most 10 error annotations per step
@@ -154,6 +156,7 @@ def main() -> None:
                 print(markdown_summary(report, args.title), file=fp)
         for annotation in error_annotations(report):
             print(annotation)
+    sys.exit(1 if report.failed or report.note else 0)
 
 
 if __name__ == "__main__":

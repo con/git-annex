@@ -698,8 +698,17 @@ jobs:
           cd $HOME
           export | grep -e crippledfs || :
 
+        {% if ostype.startswith("macos") %}
+          # No --tap on macOS until it works when built with tasty 1.5.4
+          # ("Test dependencies have cycles"):
+          # https://github.com/con/git-annex/issues/314
+          timeout 3600 git annex test "${test_opts[@]:-}"
+
+        {% else %}
           # With TAP output the "Summarize test results" step below can tell
           # which tests failed, or which one was running when the timeout hit.
+          # It also decides whether the tests passed: with --tap git-annex
+          # exits with 0 regardless (con/git-annex#314).
           # --tap makes the tests run one at a time, so they take a few
           # times longer than with the default one job per CPU core.
           timeout 3600 git annex test --tap "${test_opts[@]:-}" | tee "$TAP_FILE"
@@ -733,6 +742,7 @@ jobs:
           {% endif %}
           path: ${{ runner.temp }}/git-annex-test.tap
           if-no-files-found: ignore
+        {% endif %}
 
       - name: Set final PR status
         if: always() && github.event.inputs.pr != ''
