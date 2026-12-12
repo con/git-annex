@@ -283,6 +283,9 @@ jobs:
         flavor: ["normal", "crippled-tmp", "crippled-home", "nfs-home", "custom-config1"]
         os: [ubuntu-24.04]
       fail-fast: false
+    # Backstop: should `timeout` in "Run tests" fail to end a hung test (its
+    # children keep the pipe to tee open), do not wait for the 6h job limit
+    timeout-minutes: 90
     steps:
       - name: Checkout this repository
         uses: actions/checkout@v7
@@ -312,7 +315,7 @@ jobs:
         run: |
           # apparently order is not alphabetic, so cannot be relied upon for a single grep
           flags=$(git annex version | grep 'build flags:')
-          for f in Assistant MagicMime Servant S3 OsPath; do
+          for f in Assistant MagicMime Servant S3 OsPath TastyTap; do
             echo -n "Checking for $f: "
             echo "$flags" | grep --color "$f" || { echo "FAIL"; exit 1; }
           done
@@ -384,7 +387,33 @@ jobs:
           cd $HOME
           export | grep -e crippledfs || :
 
-          timeout 3600 git annex test "${test_opts[@]:-}"
+          # With TAP output the "Summarize test results" step below can tell
+          # which tests failed, or which one was running when the timeout hit.
+          # --tap makes the tests run one at a time, so they take a few
+          # times longer than with the default one job per CPU core.
+          timeout 3600 git annex test --tap "${test_opts[@]:-}" | tee "$TAP_FILE"
+        env:
+          TAP_FILE: ${{ runner.temp }}/git-annex-test.tap
+
+      - name: Summarize test results
+        if: always()
+        run: |
+          # No TAP file if the tests were never started
+          [ -e "$TAP_FILE" ] || exit 0
+          "$(command -v python3 || command -v python)" \
+            .github/workflows/tools/tap-summary --github \
+            --title "git annex test on Ubuntu (${{ matrix.flavor }}, ${{ matrix.os }})" \
+            "$TAP_FILE"
+        env:
+          TAP_FILE: ${{ runner.temp }}/git-annex-test.tap
+
+      - name: Upload TAP output of the tests
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: git-annex-test-tap_ubuntu_${{ matrix.flavor }}_${{ matrix.os }}
+          path: ${{ runner.temp }}/git-annex-test.tap
+          if-no-files-found: ignore
 
       - name: Set final PR status
         if: always() && github.event.inputs.pr != ''
