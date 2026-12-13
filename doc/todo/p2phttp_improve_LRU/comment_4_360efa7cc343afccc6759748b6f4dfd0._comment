@@ -18,15 +18,15 @@ the minimum would need to be --jobs ++ --lockedfiles.)
 
 ---
 
-I think the real solution will be to 
-repurpose --activerepositories, so it's the number of spare repositories to
-keep active. With the total max count of active repositories then being
---activerepositories + --jobs + --lockedfiles.
-
-There would be a spareRepos LRU, with activeRepos being a Map
-of the currently in use repos.
+I think the real solution is to make activeRepos a Map of the currently in
+use repos, and spareRepos a LRU of repositories that are still activated
+but not currently in use. 
 
 When a repository goes idle, it would remove itself from activeRepos,
 push itself onto spareRepos, and if the LRU is too full pop the oldest
 repository, and shut it down.
+
+Then, when activating a new repository, it can check the size
+activeRepos, and if there are too many `retry` will wait for any
+of them to go idle.
 """]]
