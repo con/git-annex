@@ -1,0 +1,32 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 4"""
+ date="2026-12-13T17:40:45Z"
+ content="""
+I now think that my reasoning in comment #3 was wrong, and I've reopened
+this todo.
+
+Just because --activerepositories is larger than --jobs does not mean
+that, when getPerRepoServerState has popped the oldest repo state from 
+the LRU and is waiting on perRepoServerStateShutdown on it, that one of
+the jobs is not currently running in that repository. Indeed, every other
+repo state in the LRU could be idle, and all jobs could be running in that
+repository.
+
+(Also, --lockedfiles can also make a state remain in use. Seems that
+the minimum would need to be --jobs ++ --lockedfiles.)
+
+---
+
+I think the real solution will be to 
+repurpose --activerepositories, so it's the number of spare repositories to
+keep active. With the total max count of active repositories then being
+--activerepositories + --jobs + --lockedfiles.
+
+There would be a spareRepos LRU, with activeRepos being a Map
+of the currently in use repos.
+
+When a repository goes idle, it would remove itself from activeRepos,
+push itself onto spareRepos, and if the LRU is too full pop the oldest
+repository, and shut it down.
+"""]]
