@@ -53,19 +53,21 @@ checkIgnoreStop = void . tryIO . CoProcess.stop
 
 {- Returns True if a file is ignored. -}
 checkIgnored :: CheckIgnoreHandle -> OsPath -> IO Bool
-checkIgnored h file = CoProcess.query h send (receive "")
+checkIgnored h file = CoProcess.query h send (receive mempty)
   where
 	send to = do
 		B.hPutStr to $ fromOsPath file `B.snoc` 0
 		hFlush to
 	receive c from = do
-		s <- hGetSomeString from 1024
-		if null s
+		s <- B.hGetSome from 1024
+		if B.null s
 			then eofError
 			else do
-				let v = c ++ s
-				maybe (receive v from) return (parse v)
-	parse s = case segment (== '\0') s of
-		(_source:_line:pattern:_pathname:_eol:[]) -> Just $ not $ null pattern
-		_ -> Nothing
+				let v = c <> s
+				maybe (receive v from) return (parseOutput v)
 	eofError = ioError $ mkIOError userErrorType "git check-ignore EOF" Nothing Nothing
+
+parseOutput :: B.ByteString -> Maybe Bool
+parseOutput s = case B.split 0 s of
+	(_source:_line:pattern:_pathname:_eol:[]) -> Just $ not $ B.null pattern
+	_ -> Nothing
