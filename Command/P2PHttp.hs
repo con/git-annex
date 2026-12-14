@@ -382,7 +382,7 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	openlocks <- liftIO $ newTMVarIO mempty
 	proxypool <- mkProxyConnectionPool
-	let opts = PerRepoServerStateOpts
+	return $ PerRepoServerStateOpts
 		{ cpusOpt = cpusOption o
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
@@ -402,8 +402,6 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 		, jobscounterOpt = jobscounter
 		, updateReposOpt = updaterepos
 		}
-	verifyPerRepoServerStateOpts opts
-	return opts
 
 addIndex :: Options -> (RepoIndexHandle -> IO ()) -> IO ()
 addIndex o a = withIndexOption True "--addindex" o a

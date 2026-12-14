@@ -4,6 +4,9 @@ git-annex (10.20261209) UNRELEASED; urgency=medium
     when scaling to serve large numbers of repositories.
     Added options: --indexlocation, --addindex, --removeindex, and --listindex
   * p2phttp: Follow symlinks in --directory.
+  * p2phttp: Allow --activerepositories to be set to a smaller value
+    than --jobs.
+  * p2phttp: Improved active repositories management.
   * httpalso: Fix checking if keys are present in remotes that use
     different hash directory layouts. (Fixes reversion in 10.20260316)
   * Remove stale documentation about annex-content hook, which was removed

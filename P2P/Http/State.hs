@@ -91,9 +91,9 @@ withPerRepoServerState' mstv su selectmode cont =
 -- the activeRepos map, simply returns its state. If it's in the
 -- warmRepos LRU, it's moved to activeRepos.
 --
--- When it's not in activeRepos or warmRepos, a slow path removes
--- the oldest state from the LRU (when it's full), and shuts it down,
--- waiting for anything using it to finish. Then it starts up a new state.
+-- When it's not in activeRepos or warmRepos, a slow path waits if
+-- necessary for one of the active repositories to become idle, 
+-- so it can be shut down. Then it starts up a new state.
 --
 -- When it's not in the servedRepos, the other slow path uses updateRepos.
 getPerRepoServerState
@@ -167,7 +167,7 @@ getPerRepoServerState mstv su prepareforuse = go update
 			(Nothing, _) -> return Nothing
 	
 	start' r startst = do
-		trimlru >>= \case
+		trim >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
 				perRepoServerStateShutdown oldst
@@ -191,14 +191,22 @@ getPerRepoServerState mstv su prepareforuse = go update
 				return (Just newst)
 			Nothing -> return Nothing
 	
-	trimlru = atomically $ do
+	trim = atomically $ do
 		mst <- takeTMVar mstv
 		let n = M.size (activeRepos mst) + sizeLRU (warmRepos mst)
-		let (!warm, oldest) = if n >= maxActiveRepos mst
-			then popLRU (warmRepos mst)
-			else (warmRepos mst, Nothing)
-		putTMVar mstv $ mst { warmRepos = warm }
-		return oldest
+		if n < maxActiveRepos mst
+			then do
+				putTMVar mstv mst
+				return Nothing
+			else case popLRU (warmRepos mst) of
+				-- When all repos are active, wait
+				-- for one of them to go idle
+				-- and add itself to warmRepos.
+				(_, Nothing) -> retry
+				(!warm, Just oldest) -> do
+					putTMVar mstv $ mst
+						{ warmRepos = warm }
+					return (Just oldest)
 
 	serializeupdates = bracket startupdate endupdate
 
@@ -346,20 +354,6 @@ data PerRepoServerStateOpts = PerRepoServerStateOpts
 	, updateReposOpt :: UpdateRepos
 	}
 
-verifyPerRepoServerStateOpts :: PerRepoServerStateOpts -> IO ()
-verifyPerRepoServerStateOpts opts
-	| maxactivereposOpt opts < njobs = giveup $ concat
-			[ "The number of active repositories ("
-			, show (maxactivereposOpt opts)
-			, ") is not allowed to be smaller than the number "
-			, "of jobs ("
-			, show njobs
-			, ")"
-			]
-	| otherwise = noop
-  where
-	njobs = sizeJobsCounter (jobscounterOpt opts)
-
 mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO (TMVar P2PHttpServerState)
 mkP2PHttpServerState opts h servedrepos = do
 	updatesem <- newTMVarIO ()
@@ -446,8 +440,9 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 		servicer reqv active endv
 
 	branchchanges <- liftIO $ newTMVarIO 0
+	committerendv <- liftIO newEmptyTMVarIO
 	asynccommitter <- liftIO $ async $
-		branchCommitter branchchanges endv
+		branchCommitter branchchanges committerendv
 			(handlerequestannex annexstate annexread active)
 	
 	return $ PerRepoServerState 
@@ -457,7 +452,7 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 		, openLocks = openlocksOpt opts
 		, lockedFilesQSem = lockedfilesqsemOpt opts
 		, branchChangesInProgress = branchchanges
-		, perRepoServerStateShutdown = endit activev endv asyncservicer asynccommitter annexstate annexread
+		, perRepoServerStateShutdown = endit activev endv asyncservicer asynccommitter committerendv annexstate annexread
 		, handleRequestAnnex = handlerequestannex annexstate annexread active
 		, activityIndicator = active
 		}
@@ -524,8 +519,8 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 
 	handlerequestannex _ _ active WorkerPoolRunner a = 
 		bracket_
-			(atomically (activityStart active))
-			(atomically (activityEnd active)) $
+			(debug "P2P.Http" "handlerequestannex pre start" >> atomically (activityStart active) >> debug "P2P.Http" "handlerequestannex start")
+			(atomically (activityEnd active) >> debug "P2P.Http" "handlerequestannex end") $
 			(inAnnexWorker (jobscounterOpt opts) workerpool a)
 	handlerequestannex annexstate annexread active RequestRunner a =
 		bracket_
@@ -543,7 +538,11 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 			putTMVar activev n
 			retry
 
-	endit activev endv asyncservicer asynccommitter annexstate annexread = do
+	endit activev endv asyncservicer asynccommitter committerendv annexstate annexread = do
+		-- Wait for the committer to shut down.
+		atomically $ putTMVar committerendv ()
+		void $ wait asynccommitter
+		
 		atomically $ do
 			-- Wait for all activity to finish.
 			waitinactive activev
@@ -551,7 +550,6 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 			putTMVar endv ()
 		
 		void $ wait asyncservicer
-		void $ wait asynccommitter
 	
 		stopIdleProxyConnectionsFor (repoUUID servedrepo)
 			(proxypoolOpt opts) proxyrunnermap
@@ -612,12 +610,7 @@ branchCommitter branchchangesinprogress endv runner = committer
 		-- Then wait for changes to stop.
 		waitchangingorend $
 			waitidleorend $ do
-				-- Avoid committing too frequently by
-				-- waiting 1 second, then if it's still
-				-- idle, commit.
-				threadDelaySeconds (SecondsDelay 1)
-				whenM (atomically $ checkfor isidle) $
-					runcommit
+				waitcommit
 				committer
 
 	ischanging = (> 0)
@@ -640,10 +633,14 @@ branchCommitter branchchangesinprogress endv runner = committer
 	waitfor p = unlessM (checkfor p) retry
 
 	checkfor p = p <$> readTMVar branchchangesinprogress
-	
-	runcommit = void $ runner RequestRunner commit
-	
-	commit = Annex.Branch.commit =<< Annex.Branch.commitMessage
+
+	waitcommit = void $ runner RequestRunner $ do
+		-- Avoid committing too frequently by
+		-- waiting 1 second, then if it's still
+		-- idle, commit.
+		liftIO $ threadDelaySeconds (SecondsDelay 1)
+		whenM (liftIO $ atomically $ checkfor isidle) $
+			Annex.Branch.commit =<< Annex.Branch.commitMessage
 
 withP2PConnection
 	:: APIVersion v

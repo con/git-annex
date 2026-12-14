@@ -234,9 +234,8 @@ convenient way to download the content of any key, by using the path
   numbers of repositories.
 
   Activating a repository takes a bit of work, so a higher number will
-  be better, if there are enough resouces.
-  
-  This must be at least as large as the number of --jobs.
+  be better, if there are enough resouces. For best results, set this to at
+  least the number of jobs.
 
   The default is twice the number of jobs.
 
