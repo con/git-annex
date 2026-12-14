@@ -131,8 +131,6 @@ getPerRepoServerState mstv su prepareforuse = go update
 
 	addst r = atomically $ do
 		mst <- takeTMVar mstv
-		-- Putting the larger map first is more
-		-- efficient as M.union traverses the second map.
 		let !m = M.union
 			(M.fromList (servedRepoAssoc r))
 			(servedRepos mst)
