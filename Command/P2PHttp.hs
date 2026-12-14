@@ -261,19 +261,16 @@ startIO o
 disableSlowlorisPrevention :: Warp.Settings -> Warp.Settings
 disableSlowlorisPrevention = Warp.setTimeout maxBound
 
-runServer :: Options -> P2PHttpServerState -> IO ()
-runServer o mst = do
-	mstv <- newTMVarIO mst
-	go mstv `finally` serverShutdownCleanup mstv
+runServer :: Options -> TMVar P2PHttpServerState -> IO ()
+runServer o mstv = go `finally` serverShutdownCleanup mstv
   where
-	go mstv = do
+	go = do
 		logger <- mkServerLogger (toOsPath <$> serverlogOption o)
 		let settings = Warp.setPort port $
 			Warp.setHost host $
 			Warp.setLogger logger $
 			disableSlowlorisPrevention $
 			Warp.defaultSettings
-		let app = p2pHttpApp mstv
 		case (certFileOption o, privateKeyFileOption o) of
 			(Nothing, Nothing) -> case socketOption o of
 				Nothing -> Warp.runSettings settings app
@@ -289,6 +286,7 @@ runServer o mst = do
 						withsocket socketpath $ \sock ->
 							Warp.runTLSSocket tlssettings settings sock app
 			_ -> giveup "You must use both --certfile and --privatekeyfile options to enable HTTPS."
+	app = p2pHttpApp mstv
 	port = maybe
 		(fromIntegral defaultP2PHttpProtocolPort)
 		fromIntegral

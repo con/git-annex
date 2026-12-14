@@ -70,8 +70,8 @@ withPerRepoServerState' mstv su selectmode cont =
 		Right servermode -> cont repost servermode
 		Left servererror -> throwError servererror
 	
-	-- The state is made active in the same transaction that gets it
-	-- from the LRU, and remains active until the Handler is done.
+	-- The state is made active in the same transaction that puts
+	-- it in activeRepos, and remains active until the Handler is done.
 	--
 	-- Note that starting a P2P connection, or running an Annex action
 	-- also update the activity indicator (and so activity can continue
@@ -87,19 +87,20 @@ withPerRepoServerState' mstv su selectmode cont =
 -- blocking the fast path for long, and only one slow path can run at
 -- a time.
 --
--- The fast path looks up a uuid in the servedRepos, finds it in the
--- activeRepos LRU as well, updates the LRU, and returns the state.
+-- The fast path looks up a uuid in the servedRepos, and if it's in
+-- the activeRepos map, simply returns its state. If it's in the
+-- warmRepos LRU, it's moved to activeRepos.
 --
--- When it's not in the LRU, a slow path removes the oldest state
--- from the LRU (when it's full), and shuts it down, waiting for
--- anything using it to finish. Then it starts up a new state.
+-- When it's not in activeRepos or warmRepos, a slow path removes
+-- the oldest state from the LRU (when it's full), and shuts it down,
+-- waiting for anything using it to finish. Then it starts up a new state.
 --
 -- When it's not in the servedRepos, the other slow path uses updateRepos.
 getPerRepoServerState
 	:: TMVar P2PHttpServerState
 	-> B64UUID ServerSide
 	-> (PerRepoServerState -> STM ())
-	-- ^ This is run in the same transaction that updates the LRU.
+	-- ^ This is run in the same transaction that updates activeRepos.
 	-> IO (Maybe PerRepoServerState)
 getPerRepoServerState mstv su prepareforuse = go update
   where
@@ -137,15 +138,24 @@ getPerRepoServerState mstv su prepareforuse = go update
 		let !mst' = mst { servedRepos = m }
 		addst' mst' r
 
-	addst' mst r = case takeLRU (activeRepos mst) (repoPath r) of
-		(lru, Just st) -> do
-			let !lru' = addLRU lru (repoPath r) st
-			putTMVar mstv $ mst { activeRepos = lru' }
+	addst' mst r = case M.lookup (repoPath r) (activeRepos mst) of
+		Just st -> do
+			putTMVar mstv mst
 			prepareforuse st
 			return (Right st)
-		(lru, Nothing) -> do
-			putTMVar mstv $ mst { activeRepos = lru }
-			return (Left r)
+		Nothing -> case takeLRU (warmRepos mst) (repoPath r) of
+			(!warm, Just st) -> do
+				let !active = M.insert (repoPath r) st
+					(activeRepos mst)
+				putTMVar mstv $ mst
+					{ activeRepos = active
+					, warmRepos = warm
+					}
+				prepareforuse st
+				return (Right st)
+			(!warm, Nothing) -> do
+				putTMVar mstv $ mst { warmRepos = warm }
+				return (Left r)
 
 	start = serializeupdates $ \mst -> do
 		-- Check again in case we blocked while another thread
@@ -160,10 +170,6 @@ getPerRepoServerState mstv su prepareforuse = go update
 		trimlru >>= \case
 			Nothing -> noop
 			Just (oldrepopath, oldst) -> do
-				-- If maxActiveRepos is less than --jobs,
-				-- this could block until another request
-				-- finished. That's why that configuration
-				-- is not allowed.
 				perRepoServerStateShutdown oldst
 				debug "P2P.Http" $ concat
 					[ "Deactivated repository "
@@ -173,8 +179,10 @@ getPerRepoServerState mstv su prepareforuse = go update
 			Just newst -> do
 				atomically $ do
 					mst <- takeTMVar mstv
-					let !lru' = addLRU (activeRepos mst) (repoPath r) newst
-					putTMVar mstv $ mst { activeRepos = lru' }
+					let !active = M.insert (repoPath r)
+						newst (activeRepos mst)
+					putTMVar mstv $ mst
+						{ activeRepos = active }
 					prepareforuse newst
 				debug "P2P.Http" $ concat
 					[ "Activated repository "
@@ -185,10 +193,11 @@ getPerRepoServerState mstv su prepareforuse = go update
 	
 	trimlru = atomically $ do
 		mst <- takeTMVar mstv
-		let (!lru, oldest) = if sizeLRU (activeRepos mst) >= maxActiveRepos mst
-			then popLRU (activeRepos mst)
-			else (activeRepos mst, Nothing)
-		putTMVar mstv $ mst { activeRepos = lru }
+		let n = M.size (activeRepos mst) + sizeLRU (warmRepos mst)
+		let (!warm, oldest) = if n >= maxActiveRepos mst
+			then popLRU (warmRepos mst)
+			else (warmRepos mst, Nothing)
+		putTMVar mstv $ mst { warmRepos = warm }
 		return oldest
 
 	serializeupdates = bracket startupdate endupdate
@@ -231,7 +240,7 @@ getPerRepoServerState mstv su prepareforuse = go update
 				updatestate changes
 				return True
 	
-	-- Remove all changed repos from the activeRepos LRU,
+	-- Remove all changed repos from the server state,
 	-- and stop their per-repo states. This way, deleted repos
 	-- will be forgotten about, and repos that added/changed a UUID
 	-- will have their state restarted next time used.
@@ -240,14 +249,18 @@ getPerRepoServerState mstv su prepareforuse = go update
 			mst <- takeTMVar mstv
 			let !(servedrepos, changedrepos) = 
 				applychanges changes (servedRepos mst) S.empty
-			let !(lru, oldsts) = removechangedrepos []
+			let !(active, oldsts) = removechangedreposmap []
 				(S.toList changedrepos)
 				(activeRepos mst)
+			let !(warm, oldsts') = removechangedreposlru []
+				(S.toList changedrepos)
+				(warmRepos mst)
 			putTMVar mstv $ mst
 				{ servedRepos = servedrepos
-				, activeRepos = lru
+				, activeRepos = active
+				, warmRepos = warm
 				}
-			return oldsts
+			return (oldsts ++ oldsts')
 		forM_ oldsts $ \(oldst, oldr) -> do
 			debug "P2P.Http" $ concat
 				[ "Rescan found a change to repository "
@@ -267,14 +280,21 @@ getPerRepoServerState mstv su prepareforuse = go update
 		applychanges cs (M.insert u' sr m) (S.insert (repoPath sr) s)
 	applychanges (RemovedRepo u' p:cs) m s =
 		applychanges cs (M.delete u' m) (S.insert p s)
+	
+	removechangedreposmap sts [] m = (m, sts)
+	removechangedreposmap sts (r:rs) m =
+		case M.lookup r m of
+			Nothing -> removechangedreposmap sts rs m
+			Just oldst -> removechangedreposmap ((oldst, r):sts) rs
+				(M.delete r m)
 
-	removechangedrepos sts [] lru = (lru, sts)
-	removechangedrepos sts (r:rs) lru =
+	removechangedreposlru sts [] lru = (lru, sts)
+	removechangedreposlru sts (r:rs) lru =
 		case takeLRU lru r of
 			(lru', Nothing) ->
-				removechangedrepos sts rs lru'
+				removechangedreposlru sts rs lru'
 			(lru', Just oldst) ->
-				removechangedrepos ((oldst, r):sts) rs lru'
+				removechangedreposlru ((oldst, r):sts) rs lru'
 
 serverShutdownCleanup :: TMVar P2PHttpServerState -> IO ()
 serverShutdownCleanup mstv = do
@@ -283,7 +303,9 @@ serverShutdownCleanup mstv = do
 		putTMVar mstv mst
 		takeTMVar $ updateSem mst
 	mst <- atomically $ takeTMVar mstv
-	forM_ (listLRU $ activeRepos mst) $ \(_, st) ->
+	forM_ (M.elems $ activeRepos mst)
+		perRepoServerStateShutdown
+	forM_ (listLRU $ warmRepos mst) $ \(_, st) ->
 		perRepoServerStateShutdown st
 
 proxyClientNetProto :: P2PConnectionPair -> P2P.Proto a -> IO (Either P2P.ProtoFailure a)
@@ -338,25 +360,30 @@ verifyPerRepoServerStateOpts opts
   where
 	njobs = sizeJobsCounter (jobscounterOpt opts)
 
-mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO P2PHttpServerState
+mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO (TMVar P2PHttpServerState)
 mkP2PHttpServerState opts h servedrepos = do
 	updatesem <- newTMVarIO ()
-	return $ P2PHttpServerState
+	stv <- newEmptyTMVarIO
+	let st = P2PHttpServerState
 		{ servedRepos = M.fromList $
 			concatMap servedRepoAssoc servedrepos
-		, activeRepos = emptyLRU
+		, activeRepos = mempty
+		, warmRepos = emptyLRU
 		, maxActiveRepos = maxactivereposOpt opts
 		, updateRepos = updateReposOpt opts
 		, updateSem = updatesem
-		, startPerRepoServerState = mkPerRepoServerState opts
+		, startPerRepoServerState = mkPerRepoServerState opts stv
 		, repoIndexHandle = h
 		}
+	atomically $ putTMVar stv st
+	return stv
 
 mkPerRepoServerState
 	:: PerRepoServerStateOpts
+	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> IO (Maybe PerRepoServerState)
-mkPerRepoServerState opts servedrepo =
+mkPerRepoServerState opts serverstv servedrepo =
 	Git.Construct.checkForRepo (repoPath servedrepo)
 		>>= maybe (return Nothing) go
   where
@@ -367,13 +394,14 @@ mkPerRepoServerState opts servedrepo =
 			{ Annex.debugenabled = debugenabledOpt opts
 			, Annex.debugselector = debugselectorOpt opts
 			}
-		Annex.eval (st, rd') $ mkPerRepoServerState' opts servedrepo
+		Annex.eval (st, rd') $ mkPerRepoServerState' opts serverstv servedrepo
 
 mkPerRepoServerState'
 	:: PerRepoServerStateOpts
+	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> Annex (Maybe PerRepoServerState)
-mkPerRepoServerState' opts servedrepo = do
+mkPerRepoServerState' opts serverstv servedrepo = do
 	Annex.setOutput QuietOutput
 	u <- getUUID
 	if u == NoUUID
@@ -384,15 +412,16 @@ mkPerRepoServerState' opts servedrepo = do
 				(cpusOpt opts)
 				(debugenabledOpt opts)
 				(debugselectorOpt opts)
-				(mkPerRepoServerState'' opts servedrepo)
+				(mkPerRepoServerState'' opts serverstv servedrepo)
 
 mkPerRepoServerState''
 	:: PerRepoServerStateOpts
+	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> AnnexWorkerPool
 	-> ProxyRunnerMap
 	-> Annex PerRepoServerState
-mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
+mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 	enableInteractiveBranchAccess
 	annexstate <- liftIO . newTMVarIO =<< dupState
 	annexread <- Annex.getRead id
@@ -409,8 +438,10 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 			n <- takeTMVar activev
 			let !n' = pred n
 			putTMVar activev n'
+			when (n' == 0)
+				idle
 		}
-	
+
 	asyncservicer <- liftIO $ async $
 		servicer reqv active endv
 
@@ -529,6 +560,19 @@ mkPerRepoServerState'' opts servedrepo workerpool proxyrunnermap = do
 		ast <- atomically $ readTMVar annexstate
 		void $ tryNonAsync $ Annex.eval (ast, annexread) $
 			quiesce False
+
+	idle = do
+		serverst <- takeTMVar serverstv
+		let k = repoPath servedrepo
+		case M.lookup k (activeRepos serverst) of
+			Just this -> do
+				let !active = M.delete k (activeRepos serverst)
+				let !warm = addLRU (warmRepos serverst) k this
+				putTMVar serverstv $ serverst
+					{ activeRepos = active
+					, warmRepos = warm
+					}
+			Nothing -> putTMVar serverstv serverst
 
 mkServerRunState :: ConnectionParams -> IO RunState
 mkServerRunState connparams = do

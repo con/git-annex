@@ -29,7 +29,8 @@ import Data.Unique
 
 data P2PHttpServerState = P2PHttpServerState
 	{ servedRepos :: M.Map UUID ServedRepo
-	, activeRepos :: LRU OsPath PerRepoServerState
+	, activeRepos :: M.Map OsPath PerRepoServerState
+	, warmRepos :: LRU OsPath PerRepoServerState
 	, maxActiveRepos :: Int
 	, updateRepos :: UpdateRepos
 	, updateSem :: TMVar ()
