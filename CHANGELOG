@@ -1,5 +1,7 @@
-git-annex (10.20261209) UNRELEASED; urgency=medium
+git-annex (10.20261215) upstream; urgency=medium
 
+  * httpalso: Fix checking if keys are present in remotes that use
+    different hash directory layouts. (Fixes reversion in 10.20260316)
   * p2phttp: An index can be enabled to improve performance
     when scaling to serve large numbers of repositories.
     Added options: --indexlocation, --addindex, --removeindex, and --listindex
@@ -7,12 +9,10 @@ git-annex (10.20261209) UNRELEASED; urgency=medium
   * p2phttp: Allow --activerepositories to be set to a smaller value
     than --jobs.
   * p2phttp: Improved active repositories management.
-  * httpalso: Fix checking if keys are present in remotes that use
-    different hash directory layouts. (Fixes reversion in 10.20260316)
   * Remove stale documentation about annex-content hook, which was removed
     in version 8.20211011.
 
- -- Joey Hess <id@joeyh.name>  Tue, 08 Dec 2026 16:59:24 -0400
+ -- Joey Hess <id@joeyh.name>  Mon, 14 Dec 2026 17:26:57 -0400
 
 git-annex (10.20261208) upstream; urgency=medium
 
