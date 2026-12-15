@@ -550,13 +550,18 @@ mkPerRepoServerState'' opts serverstv servedrepo workerpool proxyrunnermap = do
 			putTMVar endv ()
 		
 		void $ wait asyncservicer
-	
+		
 		stopIdleProxyConnectionsFor (repoUUID servedrepo)
 			(proxypoolOpt opts) proxyrunnermap
 		quiesceAllIdleAnnexWorkers workerpool
 
 		ast <- atomically $ readTMVar annexstate
-		void $ tryNonAsync $ Annex.eval (ast, annexread) $
+		void $ tryNonAsync $ Annex.eval (ast, annexread) $ do
+			-- Commit anything that has been recorded to the
+			-- git-annex branch since the committer thread
+			-- was shut down.
+			Annex.Branch.commit =<< Annex.Branch.commitMessage
+
 			quiesce False
 
 	idle = do
