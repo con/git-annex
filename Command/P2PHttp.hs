@@ -172,8 +172,9 @@ optParser _ = Options
 
 startAnnex :: Options -> Annex ()
 startAnnex o
-	| listIndexOption o = liftIO $ listIndex o
-	| null (directoryOption o) = ifM ((/=) NoUUID <$> getUUID)
+	| not (null (directoryOption o)) || isJust (indexLocationOption o) || listIndexOption o =
+		liftIO $ startIO o
+	| otherwise = ifM ((/=) NoUUID <$> getUUID)
 		( if addIndexOption o
 			then addindex
 			else case removeIndexOption o of
@@ -182,7 +183,6 @@ startAnnex o
 		-- Run in a git repository that is not a git-annex repository.
 		, liftIO $ startIO o 
 		)
-	| otherwise = liftIO $ startIO o
   where
 	runserver = startConcurrency serverStages $ do
 		jobscounter <- liftIO . mkJobsCounter =<< getConcurrency

@@ -208,7 +208,7 @@ convenient way to download the content of any key, by using the path
 
   This or annex.jobs should be set to configure the number of jobs
   that the webserver can handle at the same time.
-  (When using --directory, annex.jobs is ignored.)
+  (When using --directory or --indexlocation, annex.jobs is ignored.)
 
   Each additional job lets the webserver serve one more concurrent request.
   When there are too many requests to serve all at once, the webserver will
