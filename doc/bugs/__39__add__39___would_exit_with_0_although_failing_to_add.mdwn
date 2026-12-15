@@ -1,0 +1,53 @@
+### Please describe the problem in your own words.
+
+Observed on [backups2datalad operation](https://github.com/dandi/backups2datalad/issues/72) where I guess some race among git/git-annex calls still exists.  But here specific issue is that even though `git annex add` fails to add, it exits with 0 exit code
+
+### What steps will reproduce the problem?
+
+```
+#!/bin/bash
+
+set -ux
+set +e
+
+cd "$(mktemp -d)" && git init -q && git annex init -q && git commit -q --allow-empty -m init
+echo content > file.dat
+touch .git/index.lock            # stand-in for another git process holding the index
+git annex add file.dat; echo "exit code: $?"
+rm .git/index.lock
+git status --porcelain
+
+git annex version --raw
+```
+
+ends for me with
+
+```
++ git annex add file.dat
+add file.dat ok
+(recording state in git...)
+fatal: Unable to create '/home/yoh/.tmp/tmp.bwF8ivx9GZ/.git/index.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
++ echo 'exit code: 0'
+exit code: 0
++ rm .git/index.lock
++ git status --porcelain
+?? file.dat
++ git annex version --raw
+10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb%     
+```
+
+
+### What version of git-annex are you using? On what operating system?
+
+10.20261208-g7e446223425fe14533eeaabfb99a449e8ef52ecb%     
+
+but started to encounter before it
+
+[[!meta author=yoh]]
+[[!tag projects/dandi]]
