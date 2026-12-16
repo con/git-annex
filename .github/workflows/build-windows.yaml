@@ -270,7 +270,7 @@ jobs:
       fail-fast: false
     # Backstop: should `timeout` in "Run tests" fail to end a hung test (its
     # children keep the pipe to tee open), do not wait for the 6h job limit
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout this repository
         uses: actions/checkout@v7
@@ -346,8 +346,9 @@ jobs:
           # It also decides whether the tests passed: with --tap git-annex
           # exits with 0 regardless (con/git-annex#314).
           # --tap makes the tests run one at a time, so they take a few
-          # times longer than with the default one job per CPU core.
-          timeout 3600 git annex test --tap "${test_opts[@]:-}" | tee "$TAP_FILE"
+          # times longer than with the default one job per CPU core (about
+          # 35 minutes on nfs-home), hence the longer timeout.
+          timeout 5400 git annex test --tap "${test_opts[@]:-}" | tee "$TAP_FILE"
         env:
           TAP_FILE: ${{ runner.temp }}/git-annex-test.tap
 
@@ -362,6 +363,8 @@ jobs:
             "$TAP_FILE"
         env:
           TAP_FILE: ${{ runner.temp }}/git-annex-test.tap
+          # Windows: do not fail to print what is not in the ANSI code page
+          PYTHONIOENCODING: utf-8
 
       - name: Upload TAP output of the tests
         if: always()

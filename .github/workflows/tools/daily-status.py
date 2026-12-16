@@ -191,10 +191,16 @@ class WorkflowJob(BaseModel):
         if self.outcome is Outcome.PASS or not self.name.startswith("test-annex"):
             return
         # The ID of a job is also the ID of its check run
-        for data in client.paginate(f"/repos/{repo}/check-runs/{self.id}/annotations"):
-            ann = Annotation.model_validate(data)
-            if ann.title and TEST_FAILURE_ANNOTATION_RGX.fullmatch(ann.title):
-                self.test_failures.append((ann.title, ann.message or ""))
+        try:
+            for data in client.paginate(
+                f"/repos/{repo}/check-runs/{self.id}/annotations"
+            ):
+                ann = Annotation.model_validate(data)
+                if ann.title and TEST_FAILURE_ANNOTATION_RGX.fullmatch(ann.title):
+                    self.test_failures.append((ann.title, ann.message or ""))
+        except requests.HTTPError as e:
+            # The list of failed tests is an extra, not worth losing the report
+            print(f"Could not get annotations of {self.name}: {e}", file=sys.stderr)
 
     def as_html(self) -> str:
         s = f'{self.outcome.as_html()} <a href="{self.html_url}">{escape(self.name)}</a> {self.started_at}'

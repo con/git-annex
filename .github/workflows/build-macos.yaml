@@ -278,7 +278,7 @@ jobs:
       fail-fast: false
     # Backstop: should `timeout` in "Run tests" fail to end a hung test (its
     # children keep the pipe to tee open), do not wait for the 6h job limit
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout this repository
         uses: actions/checkout@v7
