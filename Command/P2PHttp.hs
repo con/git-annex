@@ -259,7 +259,12 @@ startIO o
 -- making the request are prevented. But, it does not work! See
 -- https://github.com/yesodweb/wai/issues/1058
 disableSlowlorisPrevention :: Warp.Settings -> Warp.Settings
-disableSlowlorisPrevention = Warp.setTimeout maxBound
+disableSlowlorisPrevention = Warp.setTimeout onemonth
+  where
+	-- Using maxBound on 32 bit arm seems to cause an immediate
+	-- timeout, maybe warp multiplies and it overflows the Int.
+	-- One month is enough.
+	onemonth = 30 * 24 * 60 * 60
 
 runServer :: Options -> TMVar P2PHttpServerState -> IO ()
 runServer o mstv = go `finally` serverShutdownCleanup mstv
