@@ -40,6 +40,12 @@ CLIENT_INFO_FILE = Path(__file__).parents[3] / "clients" / "clients.yaml"
 
 APPVEYOR_PROJECT = "mih/git-annex"
 
+# Titles of the annotations which .github/workflows/tools/tap-summary creates
+# for the tests that failed in a job running `git annex test --tap`
+TEST_FAILURE_ANNOTATION_RGX = re.compile(
+    r"git-annex test (?:failed: .+|did not complete)|\d+ more git-annex test failures"
+)
+
 
 class Outcome(Enum):
     PASS = "PASSED"
@@ -162,18 +168,58 @@ class WorkflowRun(BaseModel):
     check_suite_id: int
 
 
+class Annotation(BaseModel):
+    annotation_level: str | None = None
+    title: str | None = None
+    message: str | None = None
+
+
 class WorkflowJob(BaseModel):
+    id: int
     name: str
     html_url: str
     started_at: datetime
     conclusion: str
+    #: (title, message) of the annotations about failed git-annex tests
+    test_failures: List[tuple[str, str]] = Field(default_factory=list)
 
     @property
     def outcome(self) -> Outcome:
         return Outcome.from_conclusion(self.conclusion)
 
+    def fetch_test_failures(self, client: Client, repo: str) -> None:
+        if self.outcome is Outcome.PASS or not self.name.startswith("test-annex"):
+            return
+        # The ID of a job is also the ID of its check run
+        try:
+            for data in client.paginate(
+                f"/repos/{repo}/check-runs/{self.id}/annotations"
+            ):
+                ann = Annotation.model_validate(data)
+                if ann.title and TEST_FAILURE_ANNOTATION_RGX.fullmatch(ann.title):
+                    self.test_failures.append((ann.title, ann.message or ""))
+        except requests.HTTPError as e:
+            # The list of failed tests is an extra, not worth losing the report
+            print(f"Could not get annotations of {self.name}: {e}", file=sys.stderr)
+
     def as_html(self) -> str:
-        return f'{self.outcome.as_html()} <a href="{self.html_url}">{escape(self.name)}</a> {self.started_at}'
+        s = f'{self.outcome.as_html()} <a href="{self.html_url}">{escape(self.name)}</a> {self.started_at}'
+        if self.test_failures:
+            s += "\n<ul>\n"
+            for title, message in self.test_failures:
+                s += f"<li><code>{escape(title)}</code>"
+                if message:
+                    # Only the first lines of a failure message, to keep the
+                    # e-mail short; but all of a list of further failed tests
+                    lines = message.splitlines()
+                    maxlines = 50 if title.endswith("more git-annex test failures") else 3
+                    excerpt = "\n".join(lines[:maxlines])
+                    if len(lines) > maxlines:
+                        excerpt += "\n[...]"
+                    s += f"\n<pre>{escape(excerpt)}</pre>"
+                s += "</li>\n"
+            s += "</ul>\n"
+        return s
 
 
 class Artifact(BaseModel):
@@ -317,6 +363,8 @@ def main() -> None:
                     WorkflowJob.model_validate(jdata)
                     for jdata in client.paginate(run.jobs_url)
                 ]
+                for j in jobs:
+                    j.fetch_test_failures(client, WORKFLOW_REPO)
                 github_statuses.append(
                     WorkflowStatus(
                         file=wffilename,

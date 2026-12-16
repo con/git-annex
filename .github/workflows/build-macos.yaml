@@ -276,6 +276,9 @@ jobs:
         flavor: ["normal", "crippled-tmp", "custom-config1"]
         os: [macos-15-intel]
       fail-fast: false
+    # Backstop: should `timeout` in "Run tests" fail to end a hung test (its
+    # children keep the pipe to tee open), do not wait for the 6h job limit
+    timeout-minutes: 120
     steps:
       - name: Checkout this repository
         uses: actions/checkout@v7
@@ -311,7 +314,7 @@ jobs:
         run: |
           # apparently order is not alphabetic, so cannot be relied upon for a single grep
           flags=$(git annex version | grep 'build flags:')
-          for f in Assistant MagicMime Servant S3 OsPath; do
+          for f in Assistant MagicMime Servant S3 OsPath TastyTap; do
             echo -n "Checking for $f: "
             echo "$flags" | grep --color "$f" || { echo "FAIL"; exit 1; }
           done
@@ -383,7 +386,11 @@ jobs:
           cd $HOME
           export | grep -e crippledfs || :
 
+          # No --tap on macOS until it works when built with tasty 1.5.4
+          # ("Test dependencies have cycles"):
+          # https://github.com/con/git-annex/issues/314
           timeout 3600 git annex test "${test_opts[@]:-}"
+
 
       - name: Set final PR status
         if: always() && github.event.inputs.pr != ''

@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Summarize the TAP output of `git annex test --tap` for GitHub Actions.
+
+Prints a short plain text summary and, with --github, appends a Markdown one
+to $GITHUB_STEP_SUMMARY and emits an ::error annotation per failed test.
+Annotations of a job are available via the API, which is how daily-status.py
+(see TEST_FAILURE_ANNOTATION_RGX there) gets to list the tests that failed.
+
+tasty-tap prints the plan ("1..N") first and then the result of every test in
+order, each followed by its description as "# " lines.  So output which stops
+short of the plan tells which test was running when the test suite got killed
+(e.g. by `timeout`) or crashed.
+
+The exit code is 1 if a test failed or the output is incomplete: `git annex
+test --tap` itself exits with 0 regardless of the outcome
+(https://github.com/con/git-annex/issues/314).
+"""
+
+from __future__ import annotations
+import argparse
+from collections.abc import Iterable
+from html import escape
+import os
+import re
+import sys
+from typing import NamedTuple
+
+# GitHub shows at most 10 error annotations per step
+MAX_ANNOTATIONS = 10
+# GitHub limits the size of a step summary to 1 MiB
+MAX_DETAILED_FAILURES = 50
+MAX_MESSAGE_SIZE = 4000
+
+FAILED_TITLE = "git-annex test failed: "
+
+
+class Report(NamedTuple):
+    headline: str
+    #: Why the results are not complete, if they are not
+    note: str | None
+    #: (number, name, message) of the tests which failed
+    failed: list[tuple[int, str, str]]
+
+
+def parse_tap(lines: Iterable[str]) -> Report:
+    planned: int | None = None
+    note: str | None = None
+    last = ""
+    npassed = 0
+    failed: list[tuple[int, str, list[str]]] = []
+    message: list[str] = []
+    for line in lines:
+        line = line.rstrip("\r\n")
+        if m := re.fullmatch(r"(not )?ok (\d+) - (.*)", line):
+            last = f"{m[2]} ({m[3]})"
+            message = []  # of a passed test: not used
+            if m[1]:
+                failed.append((int(m[2]), m[3], message))
+            else:
+                npassed += 1
+        elif line.startswith("#"):
+            message.append(line[2:])
+        elif m := re.fullmatch(r"1\.\.(\d+)", line):
+            planned = int(m[1])
+        elif line.startswith("Bail out!"):
+            note = line
+    done = npassed + len(failed)
+    headline = f"{npassed} passed, {len(failed)} failed"
+    if planned is None:
+        note = note or "No TAP plan found."
+    else:
+        headline += f" of {planned} tests"
+        if done == 0 < planned:
+            note = "No test reported a result."
+        elif done < planned and note is None:
+            note = (
+                f"Output ends after test {last}, so the test suite was"
+                " interrupted (timeout?) or crashed while running test"
+                f" {done + 1}."
+            )
+    return Report(headline, note, [(n, name, "\n".join(m)) for n, name, m in failed])
+
+
+def markdown_summary(report: Report, title: str) -> str:
+    ok = not report.failed and report.note is None
+    out = [f"### {'✅' if ok else '❌'} {escape(title)}", "", report.headline, ""]
+    if report.note:
+        out += [f"**{escape(report.note)}**", ""]
+    for num, name, message in report.failed[:MAX_DETAILED_FAILURES]:
+        if len(message) > MAX_MESSAGE_SIZE:
+            message = message[:MAX_MESSAGE_SIZE] + "\n[... see the TAP file]"
+        rerun = "git annex test -p '$0==\"" + name.replace('"', '\\"') + "\"'"
+        out += [
+            f"<details><summary>{num}: <code>{escape(name)}</code></summary>",
+            "",
+            f"<pre>\n{escape(message)}\n</pre>",
+            "",
+            f"Rerun with <code>{escape(rerun)}</code>",
+            "",
+            "</details>",
+            "",
+        ]
+    for num, name, _ in report.failed[MAX_DETAILED_FAILURES:]:
+        out.append(f"- {num}: <code>{escape(name)}</code>")
+    return "\n".join(out)
+
+
+def esc(s: str) -> str:
+    return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def error_annotations(report: Report) -> list[str]:
+    """
+    One ::error per failed test, titled with the name of the test.  If there
+    are more of them than GitHub shows, the last one lists the remaining names.
+    """
+    items = [
+        # The first lines are the most telling ones; the rest is in the summary
+        (FAILED_TITLE + name, "\n".join(message.splitlines()[:10]) or "(no message)")
+        for _, name, message in report.failed
+    ]
+    if report.note:
+        items.insert(0, ("git-annex test did not complete", report.note))
+    if len(items) > MAX_ANNOTATIONS:
+        rest = [t.removeprefix(FAILED_TITLE) for t, _ in items[MAX_ANNOTATIONS - 1 :]]
+        items[MAX_ANNOTATIONS - 1 :] = [
+            (f"{len(rest)} more git-annex test failures", "\n".join(rest))
+        ]
+    return [
+        f"::error title={esc(title).replace(':', '%3A').replace(',', '%2C')}"
+        f"::{esc(message)}"
+        for title, message in items
+    ]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("tapfile", help="File with the TAP output")
+    parser.add_argument("--title", default="git annex test")
+    parser.add_argument(
+        "--github",
+        action="store_true",
+        help="Write the summary to $GITHUB_STEP_SUMMARY and emit annotations",
+    )
+    args = parser.parse_args()
+    with open(args.tapfile, encoding="utf-8", errors="replace") as fp:
+        report = parse_tap(fp)
+    print(f"{args.title}: {report.headline}")
+    for num, name, _ in report.failed:
+        print(f"  FAILED {num} {name}")
+    if report.note:
+        print(f"  {report.note}")
+    if args.github:
+        if summary_file := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary_file, "a", encoding="utf-8") as fp:
+                print(markdown_summary(report, args.title), file=fp)
+        for annotation in error_annotations(report):
+            print(annotation)
+    sys.exit(1 if report.failed or report.note else 0)
+
+
+if __name__ == "__main__":
+    main()
