@@ -11,18 +11,31 @@ flags:
     ospath: true
     blake3: true
     xxh3: true
+    oldcrypton: false
   file-io:
+    os-string: true
+  process:
     os-string: true
   xxhash-ffi:
     pkg-config: false
 packages:
 - '.'
-resolver: lts-24.52
+resolver: lts-25.0
 extra-deps:
-- aws-0.25.2
+- aws-0.25.3
 - file-io-0.2.0
 - blake3-0.3
 - libmagic-1.3.2
 - ram-0.22.0
 - botan-low-0.2.0.1
 - botan-bindings-0.3.0.0
+- Cabal-3.14.2.0
+- Cabal-syntax-3.14.2.0
+- crypton-2.3.4
+- directory-1.3.11.1
+- haskeline-0.8.5.0
+- process-1.6.30.0
+- git: https://github.com/yesodweb/yesod
+  commit: f3ae10c6da3fe40653640b161b654717fb17ad62
+  subdirs:
+  - yesod-static

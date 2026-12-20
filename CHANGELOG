@@ -1,6 +1,9 @@
 git-annex (10.20261216) UNRELEASED; urgency=medium
 
   * p2phttp: Fix timeout problem on 32 bit systems.
+  * stack.yaml, cabal-stackage.*: Update to lts-25.0.
+    Note that this updates warp to a version which has fixed
+    this security hole: https://osv.dev/vulnerability/HSEC-2026-0013
 
  -- Joey Hess <id@joeyh.name>  Tue, 15 Dec 2026 20:18:58 -0400
 
