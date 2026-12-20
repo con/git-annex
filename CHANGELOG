@@ -1,6 +1,5 @@
-git-annex (10.20261216) UNRELEASED; urgency=medium
+git-annex (10.20261221) upstream; urgency=medium
 
-  * p2phttp: Fix timeout problem on 32 bit systems.
   * p2phttp: Refuse to run with --wideopen and other options that
     do not include authentication, when built with a version of warp that is
     vulnerable to https://osv.dev/vulnerability/HSEC-2026-0013
@@ -8,8 +7,9 @@ git-annex (10.20261216) UNRELEASED; urgency=medium
     authenticating proxy.
   * stack.yaml, cabal-stackage.*: Update to lts-25.0.
     Note that this updates warp to a version which has fixed HSEC-2026-0013
+  * p2phttp: Fix timeout problem on 32 bit systems.
 
- -- Joey Hess <id@joeyh.name>  Tue, 15 Dec 2026 20:18:58 -0400
+ -- Joey Hess <id@joeyh.name>  Sun, 20 Dec 2026 15:31:33 -0400
 
 git-annex (10.20261215) upstream; urgency=medium
 
