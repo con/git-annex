@@ -137,6 +137,11 @@ convenient way to download the content of any key, by using the path
 
   Please think carefully before enabling this option.
 
+* `--insecure`
+
+  This can be used to allow configurations that are too insecure to be
+  allowed without a second look.
+
 # OPTIONS (for serving multiple repositories)
 
 * `--directory=path`

@@ -4,6 +4,11 @@ git-annex (10.20261216) UNRELEASED; urgency=medium
   * stack.yaml, cabal-stackage.*: Update to lts-25.0.
     Note that this updates warp to a version which has fixed
     this security hole: https://osv.dev/vulnerability/HSEC-2026-0013
+  * p2phttp: Refuse to run with --wideopen and other options that
+    do not include authentication, when built with
+    a version of warp that is vulnerable to HSEC-2026-0013,
+    to avoid request smuggling through forgejo-aneksajo or
+    another authenticating proxy.
 
  -- Joey Hess <id@joeyh.name>  Tue, 15 Dec 2026 20:18:58 -0400
 

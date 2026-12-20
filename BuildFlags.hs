@@ -97,6 +97,7 @@ dependencyVersions = map fmt $ sortBy (comparing (CI.mk . fst))
 	, ("crypton", VERSION_crypton)
 	, ("aws", VERSION_aws)
 	, ("DAV", VERSION_DAV)
+	, ("warp", VERSION_warp)
 #ifdef WITH_TORRENTPARSER
 	, ("torrent", VERSION_torrent)
 #endif

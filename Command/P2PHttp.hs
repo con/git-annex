@@ -8,6 +8,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE CPP #-}
 
 module Command.P2PHttp where
 
@@ -71,6 +72,7 @@ data Options = Options
 	, removeIndexOption :: Maybe FilePath
 	, listIndexOption :: Bool
 	, serverlogOption :: Maybe FilePath
+	, insecureOption :: Bool
 	}
 
 optParser :: CmdParamsDesc -> Parser Options
@@ -169,6 +171,10 @@ optParser _ = Options
 		( long "serverlog" <> metavar paramPath
 		<> help "write a server log to a file"
 		))
+	<*> switch
+		( long "insecure"
+		<> help "allow insecure configuration"
+		)
 
 startAnnex :: Options -> Annex ()
 startAnnex o
@@ -308,6 +314,15 @@ runServer o mstv = go `finally` serverShutdownCleanup mstv
 		Socket.listen sock Socket.maxListenQueue
 		return sock
 
+checkSecure :: Options -> IO ()
+checkSecure o
+#if ! MIN_VERSION_warp(3,4,17)
+	| wideOpenOption o || unauthAppendOnlyOption o || unauthReadOnlyOption o =
+		unless (insecureOption o) $ 
+			giveup "git-annex is built with too old a version of warp to safely use --wide-open, --unauth-appendonly, or --unauth-appendonly, if the server is located behind front-end HTTP proxy that handles authentication for it (see https://osv.dev/vulnerability/HSEC-2026-0013). Use --insecure to run anyway, at your own risk."
+#endif
+	| otherwise = return ()
+
 mkGetServerMode :: M.Map Auth P2P.ServerMode -> Options -> GetServerMode
 mkGetServerMode _ o _ Nothing
 	| wideOpenOption o = ServerMode
@@ -387,6 +402,7 @@ mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = 
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	openlocks <- liftIO $ newTMVarIO mempty
 	proxypool <- mkProxyConnectionPool
+	checkSecure o
 	return $ PerRepoServerStateOpts
 		{ cpusOpt = cpusOption o
 		, debugenabledOpt = debugenabled
