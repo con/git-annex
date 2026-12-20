@@ -1,5 +1,3 @@
--- cabal.project file that is equivilant to building with stack.yaml,
--- with package versions from stackage.
 packages:
   .
 jobs: $ncpus
