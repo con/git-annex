@@ -1,0 +1,45 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 2"""
+ date="2026-12-20T15:41:54Z"
+ content="""
+A more generic configuration could look like:
+
+	p2phttp --shared --jobs=10 --active-repositories=20 \
+		--segment --directory=foo --authenv \
+		--segment --directory=foo --unauth-readonly --active-repositories=10 \
+		--segment --directory=bar --authenv
+
+Here --shared sets up resources that are shared amoung the segments,
+unless a segment overrides that. So the --unauth-readonly segment above
+gets its own --active-repositories=10 pool, while the other 2 segments
+share the same --active-repositories=20 pool. And all 3 segments share
+the same --jobs=10 pool.
+
+Options before --shared/--segment set defaults for the segments.
+So for 2 segments with same-sized but separate --jobs and
+--active-repositories pools:
+
+	p2phttp --directory=foo --jobs=10 --active-repositories=20 \
+		--segment --authenv \
+		--segment --unauth-readonly
+
+Note that in the above example, --directory=foo is part of the configuration of
+both segments. Since multiple --directory options stack, if a segment added
+another --direcotry=bar, it would serve both directories.
+
+And for a 90/10% auth/unauth split:
+
+	p2phttp --directory=foo \
+		--segment --authenv --jobs=90 --active-repositories=900 --lockedfiles=90 \
+		--segment --unauth-readonly --jobs=10 ----active-repositories=100 --lockedfiles=10
+
+There could optionally be an easier way to write that:
+
+	p2phttp --directory=foo --active-repositories=1000 \
+		--segment --authenv --percent=90
+		--segment --unauth-readonly --percent=10
+
+There each segment gets the defaults scaled by the specified --percent.
+Including the implicit --jobs=cputs and --lockedfiles=100 defaults.
+"""]]
