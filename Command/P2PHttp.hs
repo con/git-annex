@@ -317,6 +317,7 @@ runServer o mstv = go `finally` serverShutdownCleanup mstv
 checkSecure :: Options -> IO ()
 checkSecure o
 #if ! MIN_VERSION_warp(3,4,17)
+#warning Building with an old version of the warp library. Recommend upgrading to 3.4.17
 	| wideOpenOption o || unauthAppendOnlyOption o || unauthReadOnlyOption o =
 		unless (insecureOption o) $ 
 			giveup "git-annex is built with too old a version of warp to safely use --wide-open, --unauth-appendonly, or --unauth-appendonly, if the server is located behind front-end HTTP proxy that handles authentication for it (see https://osv.dev/vulnerability/HSEC-2026-0013). Use --insecure to run anyway, at your own risk."
