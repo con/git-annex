@@ -1,0 +1,12 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 1"""
+ date="2026-12-20T15:18:16Z"
+ content="""
+A similar use case would be to split resources between two sets of repos.
+
+Eg, limit --activerepositories to 10 of set A and 10 of set B.
+
+This would naturally fall out of being able to serve multiple
+P2PHttpServerStates, only needing some way to configure it.
+"""]]
