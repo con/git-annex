@@ -1,0 +1,76 @@
+### Please describe the problem in your own words.
+
+In https://github.com/yarikoptic/improveit/blob/main/codespellit I use `git clone --filter=blob:none ` and then `git-annex findref` started to puke
+
+
+### What steps will reproduce the problem?
+
+a reproducer
+
+```
+#!/bin/sh
+
+cd "$(mktemp -d)"
+git init -q sub && git -C sub commit -q --allow-empty -m sub
+git init -q up && git -C up config uploadpack.allowFilter true
+( 
+cd up && git annex init -q && echo 1 > f && git annex add -q f \
+&& git -c protocol.file.allow=always submodule --quiet add ../sub sub && git commit -qm up
+)
+git clone -q --filter=blob:none "file://$PWD/up" partial
+cd partial && git annex init -q
+
+set -x
+git annex findref --anything HEAD
+
+```
+
+with 10.20261026+git114-ge7b75e58eb-1~ndall+1 gives
+
+```
++ git annex findref --anything HEAD
+f
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+fatal: git upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: remote error: upload-pack: not our ref 14fbc1dd4b3bf809909fa052feef0651aba9afdf
+fatal: could not fetch 14fbc1dd4b3bf809909fa052feef0651aba9afdf from promisor remote
+git-annex: fd:16: Data.ByteString.hGetLine: end of file
+HasCallStack backtrace:
+  collectBacktraces, called at libraries/ghc-internal/src/GHC/Internal/Exception.hs:169:13 in ghc-internal:GHC.Internal.Exception
+  toExceptionWithBacktrace, called at libraries/ghc-internal/src/GHC/Internal/IO.hs:260:11 in ghc-internal:GHC.Internal.IO
+  throwIO, called at libraries/exceptions/src/Control/Monad/Catch.hs:308:12 in exceptions-0.10.9-inplace:Control.Monad.Catch
+  throwM, called at Messages.hs:391:17 in git-annex-10.20261026-DS2KEN9LXZ3DKantcHRkAy-git-annex:Messages
+```
+
+[[!meta author=yoh]]
+[[!tag projects/repronim]]
+
