@@ -140,7 +140,8 @@ for https, and for the skein and blake2 hashes.
 Security holes [HSEC-2026-0008](https://osv.dev/vulnerability/HSEC-2026-0008)
 and [HSEC-2026-0016](https://osv.dev/vulnerability/HSEC-2026-0016)
 were only fixed in newer versions of crypton. These could allow
-impersonation of domains when using eg `git-annex addurl` with a https url.
+man in the middle attacks when using eg `git-annex addurl` with a https url,
+or when accessing a network service over https.
 
 ### tls
 
