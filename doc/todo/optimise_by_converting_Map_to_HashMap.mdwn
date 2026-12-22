@@ -10,3 +10,10 @@ parts with HashMap. The uses in AnnexRead especially.
 > that collide. This has been used to DOS aeson parsing. (Which could
 > affect a few parts of git-annex in theory; fixed in aeson-2.0.1.0). 
 > So if converting to HashMap, need to consider this. --[[Joey]]
+
+> Note that Security hole [HSEC-2026-0018](https://osv.dev/vulnerability/HSEC-2026-0018)
+> affected HashMap. It is only fixed in a version that contains LLM
+> generated code (although the fix is trivially just to disable
+> bad optimisations). So git-annex may need to *avoid* using
+> HashMap. Although since aeson uses it, users are already exposed.
+> --[[Joey]]

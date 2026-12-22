@@ -137,6 +137,11 @@ for https, and for the skein and blake2 hashes.
 
 (See [[todo/remove_dependency_on_crypon_and_tls]])
 
+Security holes [HSEC-2026-0008](https://osv.dev/vulnerability/HSEC-2026-0008)
+and [HSEC-2026-0016](https://osv.dev/vulnerability/HSEC-2026-0016)
+were only fixed in newer versions of crypton. These could allow
+impersonation of domains when using eg `git-annex addurl` with a https url.
+
 ### tls
 
 [tls](https://hackage.haskell.org/package/tls) since 2.4.4
@@ -149,6 +154,18 @@ for https, and for the skein and blake2 hashes.
 
 [First LLM generated code](https://github.com/haskell/network/commit/c4f7be5a9d726128b8377c0144d5c4ef840b76ca)
 
+### unordered-containers
+
+[unordered-containers](https://hackage.haskell.org/package/unordered-containers)
+since 0.2.21.1.
+
+[First LLM generated code](https://github.com/haskell-unordered-containers/unordered-containers/commit/187300986e82ed2a2628f45508afbb4196b79780)
+
+Security hole [HSEC-2026-0018](https://osv.dev/vulnerability/HSEC-2026-0018)
+was fixed in that same version. git-annex does not use HashMap directly,
+but dependencies such as aeson do and so it may be affected. One
+workaround is to build unordered-containers with optimisation disabled.
+
 ### http-semantics
 
 [http-semantics](https://hackage.haskell.org/package/http-semantics) since
@@ -157,6 +174,18 @@ for https, and for the skein and blake2 hashes.
 [First LLM generated code](https://github.com/kazu-yamamoto/http-semantics/commit/278a0d1ddaba9b52f3ba72cc3449d06839dca3cc)
 
 An indirect dependency of warp.
+
+### http2
+
+[http2](https://hackage.haskell.org/package/http2) since 5.4.5
+
+[First LLM generated code](https://github.com/kazu-yamamoto/http2/commit/62fb3176e1bb69487d9ef685252929f834a0abd7)
+
+An indirect dependency of warp.
+
+Security hole [HSEC-2026-0015](https://osv.dev/vulnerability/HSEC-2026-0015)
+was fixed in a later version. git-annex does not use http2 in a way
+that would be vulnerable to this security hole.
 
 ### Cabal
 

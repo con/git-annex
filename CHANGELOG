@@ -1,3 +1,9 @@
+git-annex (10.20261222) UNRELEASED; urgency=medium
+
+  * NoLLMDependencies: Update for unordered-containers and http2.
+
+ -- Joey Hess <id@joeyh.name>  Tue, 22 Dec 2026 11:18:56 -0400
+
 git-annex (10.20261221) upstream; urgency=medium
 
   * p2phttp: Refuse to run with --wideopen and other options that
