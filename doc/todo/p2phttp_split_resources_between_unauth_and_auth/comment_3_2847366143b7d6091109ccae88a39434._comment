@@ -1,0 +1,40 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 3"""
+ date="2026-12-22T20:03:40Z"
+ content="""
+The above has `--authenv` and `--unauth-readonly` used in different
+segments to allow different types of requests.
+
+However, in the issue discussing using this in forgejo-aneksajo,
+<https://codeberg.org/forgejo-aneksajo/forgejo-aneksajo/issues/136>,
+the idea came up that it would add basic auth to unauthenticated
+requests, with a different user than is used for authenticated requests,
+which is configured to only have readonly permissions.
+(With the goal of avoiding exposing an attack surface to http smuggling
+attacks.)
+
+But then how to split those into 2 different segments? 
+Seems it would need something like:
+
+	p2phttp --directory=foo --jobs=10 --active-repositories=20 \
+		--segment --authenv --user=forgejo-anonymous \
+		--segment --authenv --user=forgejo-authenticated  \
+
+Another use case would be if there are 2 suborganizations. Then
+perhaps --user would need to be specified multiple times per segment,
+to list the users in each org. Or perhaps --user should support
+a glob pattern like `--user=A-*` `--user=B-*`.
+
+	p2phttp --directory=foo --jobs=10 --active-repositories=20 \
+		--segment --directory=A --authenv --user=A-* \
+		--segment --directory=B --authenv --user=B-* \
+
+Also, a user might be in both orgs, with a single username, so
+with a configuration like the following, it needs to try each segment
+it turn until it finds one that matches the request.
+
+	p2phttp --directory=foo --jobs=10 --active-repositories=20 \
+		--segment --directory=A --authenv --user=foo --user=bar \
+		--segment --directory=B --authenv --user=bar --user=baz \
+"""]]
