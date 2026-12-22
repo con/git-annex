@@ -26,7 +26,11 @@ with specific dependencies.
 
 Note that if a security hole is only fixed by a newer version of a
 dependency, the `NoLLMDependencies` build flag will still build with the
-older, insecure version.
+older, insecure version. Where possible, git-annex will disable
+non-essential features rather than expose the `NoLLMDependencies` build to
+security holes. Details about those are included in the list of
+dependencies below. Please file bug reports if there are others that
+you need git-annex to deal with.
 
 As the review has progressed, it has became clear that LLM generated code
 in dependencies also needs to be viewed as a potential supply chain attack.
@@ -90,6 +94,11 @@ in order to prevent such dependencies using the newer version.
 [warp](https://hackage.haskell.org/package/warp) since 3.4.11
 
 [First LLM generated code](https://github.com/yesodweb/wai/commit/4eb93bd228cf269c86b257e811ec758b510b5578)
+
+Security hole [HSEC-2026-0013](https://osv.dev/vulnerability/HSEC-2026-0013)
+only has a fix available for a newer version of warp. To make git-annex
+safe by default when built with older versions, `git-annex p2phttp` 
+will refuse to run with `--wideopen`.
 
 ### yesod
 
