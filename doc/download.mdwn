@@ -7,7 +7,7 @@ Other mirrors of the git repository:
 
 * `git://git.joeyh.name/git-annex` or `https://git.joeyh.name/git/git-annex.git`
 
-Tags in the git repository are [[signed by the maintainer|/contact]], and you
+Tags in the git repository are signed by [[its maintainer|/contact]], and you
 should verify the signature before building. (Individual code commits are also
 signed.)
 
