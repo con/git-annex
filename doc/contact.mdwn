@@ -1,6 +1,11 @@
 Joey Hess <id@joeyh.name> is the author of git-annex. If you need to
 talk about something privately, email me.
 
+My GPG key, [E85A 5F63 B31D 24C1 EBF0  D81C C910 D922 2512 E3C7](https://joeyh.name/pubkeys/gpg.asc),
+is used to sign tags and commits in git-annex's git repository.
+
+---
+
 The [[forum]] is the best place to discuss git-annex.
 
 For realtime chat, use the `#git-annex` channel on irc.oftc.net.
