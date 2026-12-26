@@ -38,7 +38,7 @@ it [[from source|fromsource]].
 
 Many historical builds are available from the
 [https://downloads.kitenet.net/.git/](https://downloads.kitenet.net/.git/)
-git-annex repository.Visit
+git-annex repository. Visit
 [downloads.kitenet.net](https://downloads.kitenet.net/) for more
 information.
 
