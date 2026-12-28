@@ -1,0 +1,28 @@
+### Please describe the problem in your own words.
+
+processing huge google Takeout, tried to do diff'ing using annexdriver
+
+```shell
+$> COLUMNS=240 git -c diff.renameLimit=100000 annexdiff incoming-processed^..incoming-processed -- 'Voice/Calls/' | diffstat
+git-annex: Unexpected input: git-annex-diff-wrapper -- Voice/Calls/SENSORED...
+rename from Voice/Calls/SENSORED
+rename to Voice/Calls/SENSORED
+
+
+fatal: external diff died, stopping at Voice/Calls/SENSORED
+ 0 files changed
+COLUMNS=240 git -c diff.renameLimit=100000 annexdiff  -- 'Voice/Calls/'  96.02s user 58.88s system 89% cpu 2:52.65 total
+diffstat  0.02s user 0.04s system 0% cpu 2:52.65 total
+
+$> git annex version
+git-annex version: 10.20261215-gd776404123117820a0e7288a7a39409b1383fe55
+
+$> grep annexdiff ~/.gitconfig
+    annexdiff = !GIT_EXTERNAL_DIFF='git-annex diffdriver -- git-annex-diff-wrapper --' git diff
+```
+
+and there was a [recent report](https://git-annex.branchable.com/bugs/git-annex_diffdriver_fails_with_renamed_files/) with a fix in 10.20260717-97-gdb24f933c6 AKA 10.20260901~1](https://git.kitenet.net/index.cgi/git-annex.git/commit/?id=db24f933c600235f2f67c5dc292f8a9ef67f7f35) "diffdriver: Avoid crashing when git passes an (undocumented) 8th parameter"
+
+but looking at https://github.com/git/git/blob/v2.53.0/diff.c#L4489-L4500 we could get 1 (cmd)+1(name)+3(one)+3(two)+1(other)+1(xfrm_msg) = 10 of them (so there could be `[9]th`)
+
+I guess fix could be as trivial as in the fix to handl 8th (just ignore)
