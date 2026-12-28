@@ -1,0 +1,61 @@
+(AI generated) An AI agent wrote this report and ran every command in it. The transcript below is the real output.
+
+### Please describe the problem in your own words.
+
+`git annex renameremote` changes the name in `remote.log` on the git-annex branch, but not in `.git/annex/verified-remote.log`. The next `git annex enableremote` of that remote writes the old name back into `remote.log`, so the rename is undone. If the git remote was renamed too, it also adds a second git remote with the old name.
+
+`git annex verifyremote` does not help, since it says that there have been no changes.
+
+The same thing happens in two more cases:
+
+* `enableremote` of a `--sameas` remote puts back the old name of the remote it is the same as.
+* `git annex configremote old autoenable=true`, run after the rename, puts the old name back too.
+
+Also, a second rename right after the first, `git annex renameremote new newer`, fails with `there is no available git remote named "new"` when the git remote is still called `old`.
+
+A rename made in another clone is undone in the same way: after merging the git-annex branch, an `enableremote` here writes the old name back.
+
+`Command/RenameRemote.hs` calls `Logs.Remote.configSet`, but nothing from `Logs.VerifiedRemote`, while `enableremote` and `initremote` update both logs.
+
+Workaround: `git annex enableremote old name=new` instead of `renameremote` updates both logs.
+
+### What steps will reproduce the problem?
+
+    mkdir dir; git init repo; cd repo; git annex init
+    git annex initremote old type=directory directory=$PWD/../dir encryption=none
+    git annex renameremote old new
+    git config --rename-section remote.old remote.new
+    git annex enableremote new directory=$PWD/../dir
+    git show git-annex:remote.log
+
+The last command shows `name=old`.
+
+### What version of git-annex are you using? On what operating system?
+
+10.20261221 (the linux amd64 standalone build) and 10.20261113, on Ubuntu in WSL2.
+
+### Please provide any additional information below.
+
+[[!format sh """
++ git annex initremote old type=directory directory=/tmp/T10530/post/repo/../dir encryption=none
+initremote old ok
+(recording state in git...)
++ git annex renameremote old new
+rename  ok
+(recording state in git...)
++ git config --rename-section remote.old remote.new
++ git show git-annex:remote.log
+d520d763-9b68-4bd4-9e6f-9d95922fbb9e encryption=none name=new type=directory timestamp=1798446386s
++ cat .git/annex/verified-remote.log
+d520d763-9b68-4bd4-9e6f-9d95922fbb9e encryption=none name=old type=directory timestamp=1798446385s
++ git annex verifyremote new
+There have been no changes to the remote's configuration since it was last verified.
++ git annex enableremote new directory=/tmp/T10530/post/repo/../dir
+enableremote new ok
+(recording state in git...)
++ git show git-annex:remote.log
+d520d763-9b68-4bd4-9e6f-9d95922fbb9e encryption=none name=old type=directory timestamp=1798446387s
++ git remote
+new
+old
+"""]]
