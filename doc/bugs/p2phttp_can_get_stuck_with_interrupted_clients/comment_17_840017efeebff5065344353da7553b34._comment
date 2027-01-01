@@ -1,0 +1,16 @@
+[[!comment format=mdwn
+ username="joey"
+ subject="""comment 17"""
+ date="2027-01-01T15:55:11Z"
+ content="""
+I retested with git-annex 10.20261222 with the slowloris attack prevention
+turned back on. Both of the test cases in this bug seem to no longer cause
+p2phttp to get stuck. 
+
+So I suspect that later fixes/improvements to p2phttp
+may have fixed the behavior when the slowloris attack prevention triggers.
+
+It's hard though, to be sure that there is *no* problem left that might
+be caused by the slowloris attack prevention killing a thread. The only way
+to know would be extensive testing.
+"""]]
