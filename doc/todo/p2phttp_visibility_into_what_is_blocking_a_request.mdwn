@@ -14,7 +14,7 @@ repositories are active, how many jobs are running, etc.
 
 ---
 
-Implemented this (SIGUSR1 and also --debug shows every 10 minutes.
+Implemented this (SIGUSR1 and also --debug shows every 10 minutes).
 
 But it does not report on everything that can block yet. Ideally
 it should also report on:
