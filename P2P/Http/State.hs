@@ -9,6 +9,7 @@
 
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE CPP #-}
 
 module P2P.Http.State where
 
@@ -28,8 +29,6 @@ import Annex.Concurrent
 import Annex.Action
 import Utility.LRU
 import Utility.ThreadScheduler
-import Utility.Debug
-import Types.Concurrency
 import Types.Messages
 import Database.RepoIndex
 import qualified Annex.Branch
@@ -41,6 +40,9 @@ import qualified Data.Set as S
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Data.Unique
+#ifndef mingw32_HOST_OS
+import qualified System.Posix.Signals as Signal
+#endif
 
 withPerRepoServerState
 	:: TMVar P2PHttpServerState
@@ -338,23 +340,7 @@ releaseLockedFilesQSem st = atomically $ do
 	let !n' = succ n
 	putTMVar (lockedFilesQSem st) n'
 
-data PerRepoServerStateOpts = PerRepoServerStateOpts
-	{ cpusOpt :: Maybe Cpus
-	, debugenabledOpt :: Bool
-	, debugselectorOpt :: DebugSelector
-	, getservermodeOpt :: GetServerMode
-	, maxactivereposOpt :: Int
-	, workerpoolsizeOpt :: WorkerPoolSize
-	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
-	, clusterconcurrencyOpt :: ClusterConcurrency
-	, lockedfilesqsemOpt :: LockedFilesQSem
-	, openlocksOpt :: TMVar (M.Map LockID Locker)
-	, proxypoolOpt :: TMVar ProxyConnectionPool
-	, jobscounterOpt :: JobsCounter
-	, updateReposOpt :: UpdateRepos
-	}
-
-mkP2PHttpServerState :: PerRepoServerStateOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO (TMVar P2PHttpServerState)
+mkP2PHttpServerState :: ServerOpts -> Maybe RepoIndexHandle -> [ServedRepo] -> IO (TMVar P2PHttpServerState)
 mkP2PHttpServerState opts h servedrepos = do
 	updatesem <- newTMVarIO ()
 	stv <- newEmptyTMVarIO
@@ -368,12 +354,13 @@ mkP2PHttpServerState opts h servedrepos = do
 		, updateSem = updatesem
 		, startPerRepoServerState = mkPerRepoServerState opts stv
 		, repoIndexHandle = h
+		, serverOpts = opts
 		}
 	atomically $ putTMVar stv st
 	return stv
 
 mkPerRepoServerState
-	:: PerRepoServerStateOpts
+	:: ServerOpts
 	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> IO (Maybe PerRepoServerState)
@@ -391,7 +378,7 @@ mkPerRepoServerState opts serverstv servedrepo =
 		Annex.eval (st, rd') $ mkPerRepoServerState' opts serverstv servedrepo
 
 mkPerRepoServerState'
-	:: PerRepoServerStateOpts
+	:: ServerOpts
 	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> Annex (Maybe PerRepoServerState)
@@ -409,7 +396,7 @@ mkPerRepoServerState' opts serverstv servedrepo = do
 				(mkPerRepoServerState'' opts serverstv servedrepo)
 
 mkPerRepoServerState''
-	:: PerRepoServerStateOpts
+	:: ServerOpts
 	-> TMVar P2PHttpServerState
 	-> ServedRepo
 	-> AnnexWorkerPool
@@ -749,3 +736,28 @@ forbiddenWithoutAuth :: ServerMode -> ServerError
 forbiddenWithoutAuth sm
 	| authenticationAllowed sm = basicAuthRequired
 	| otherwise = forbiddenAction
+
+serverStatus :: TMVar P2PHttpServerState -> IO String
+serverStatus stv = do
+	st <- atomically $ readTMVar stv
+	jobsrunning <- atomically $
+		numJobsRunning $ jobscounterOpt (serverOpts st)
+	return $ unwords
+		[ "server status:"
+		, "activerepositories=" ++ show (M.size (activeRepos st))
+		, "jobs=" ++ show jobsrunning
+		]
+
+serverStatusReporting :: TMVar P2PHttpServerState -> IO ()
+serverStatusReporting stv = do
+#ifndef mingw32_HOST_OS
+	void $ Signal.installHandler Signal.sigUSR1
+		(Signal.Catch $ hPutStrLn stderr =<< serverStatus stv)
+		Nothing
+#endif
+	st <- atomically $ readTMVar stv
+	when (debugenabledOpt (serverOpts st)) $
+		void $ async $ forever $ do
+			threadDelaySeconds (SecondsDelay (60*10))
+			debug "P2P.Http" =<< serverStatus stv
+

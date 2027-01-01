@@ -274,8 +274,6 @@ openProxyConnectionToRemote clientmaxversion bypass remote k = do
 		concurrencyconfig
 		k
 
-type ClusterConcurrency = Int
-
 openProxyConnectionToCluster
 	:: P2P.ProtocolVersion
 	-> P2P.Bypass

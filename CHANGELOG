@@ -4,6 +4,8 @@ git-annex (10.20261222) UNRELEASED; urgency=medium
   * p2phttp: Added --slowloris-protection and --no-slowloris-protection
     options. (It appears that previous problems caused by slowloris
     protection have been fixed but this has not been fully verified yet.)
+  * p2phttp: Display summary of server status to stderr when SIGUSR1 is
+    received. The same summary is also shown with --debug every 10 minutes.
 
  -- Joey Hess <id@joeyh.name>  Tue, 22 Dec 2026 11:18:56 -0400
 

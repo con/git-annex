@@ -1,0 +1,27 @@
+When --jobs or --activerepositories or other limits are exceeded and
+p2phttp blocks responding to a request, there is no way for the admin to
+know why it's blocking. This makes it difficult to know when it might be
+worth increasing a limit, and which limit to increase.
+
+It would be good it it provided some visibility to this.
+
+Perhaps by logging a debug log message? But often the blocking is inside a
+STM transaction, which makes it difficult to break out and log.
+
+An alternative way would be to take a page from `apachectl status` and have
+a way to examine the server status. That could include how many
+repositories are active, how many jobs are running, etc.
+
+---
+
+Implemented this (SIGUSR1 and also --debug shows every 10 minutes.
+
+But it does not report on everything that can block yet. Ideally
+it should also report on:
+
+* --workerpool (when less than --jobs)
+* --proxyconnections
+* --clusterjobs
+* --lockedfiles
+
+[[!tag projects/INM7]]

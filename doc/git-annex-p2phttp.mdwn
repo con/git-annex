@@ -305,6 +305,13 @@ convenient way to download the content of any key, by using the path
 
   The default is 100, which should be more than enough for most uses.
 
+# SIGNALS
+
+When SIGUSR1 is received, a summary of the current server status is output
+to stderr. This includes the number of currently active repositories, and
+the number of running jobs. (The same summary is logged to the
+--debug log once every 10 minutes.)
+
 # SEE ALSO
 
 [[git-annex]](1)

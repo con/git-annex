@@ -48,8 +48,6 @@ mkAnnexWorkerMaker debugenabled debugselector r = do
 			startConcurrency serverStages noop
 		return strd
 
-newtype WorkerPoolSize = WorkerPoolSize Concurrency
-
 mkWorkerPoolSize :: Maybe Int -> Maybe Concurrency -> WorkerPoolSize
 mkWorkerPoolSize workerpoolsize jobs = WorkerPoolSize $
 	case workerpoolsize of
@@ -120,11 +118,6 @@ inAnnexWorker' jobscounter poolv annexaction (workerstrd, workerstage) = do
 
 	return res
 
-data JobsCounter = JobsCounter QSem Int
-
-sizeJobsCounter :: JobsCounter -> Int
-sizeJobsCounter (JobsCounter _ n) = n
-
 mkJobsCounter :: Concurrency -> IO JobsCounter
 mkJobsCounter c = do
 	numjobs <- max 1 <$> case c of
@@ -133,10 +126,33 @@ mkJobsCounter c = do
 		-- NonConcurrent means the user has not specified,
 		-- default to one job per CPU.
 		NonConcurrent -> getNumProcessors
-	JobsCounter <$> newQSem numjobs <*> pure numjobs
+	sem <- newQSem numjobs
+	running <- newTMVarIO 0
+	return $ JobsCounter
+		{ jobsCounterSem = sem
+		, jobsCounterSize = numjobs
+		, jobsCounterRunning = running
+		}
 
 runJob :: JobsCounter -> IO a -> IO a
-runJob (JobsCounter qsem _) = bracket_ (waitQSem qsem) (signalQSem qsem)
+runJob jc = bracket_ get release
+  where
+	get = do
+		waitQSem (jobsCounterSem jc)
+		atomically $ do
+			n <- takeTMVar (jobsCounterRunning jc)
+			let !n' = succ n
+			putTMVar (jobsCounterRunning jc) n'
+
+	release = do
+		signalQSem (jobsCounterSem jc)
+		atomically $ do
+			n <- takeTMVar (jobsCounterRunning jc)
+			let !n' = pred n
+			putTMVar (jobsCounterRunning jc) n'
+
+numJobsRunning :: JobsCounter -> STM Int
+numJobsRunning jc = readTMVar (jobsCounterRunning jc)
 
 handleRequestAnnex' :: TMVar Annex.AnnexState -> Annex.AnnexRead -> Annex a -> IO (Either SomeException a)
 handleRequestAnnex' stv rd a = do

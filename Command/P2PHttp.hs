@@ -201,7 +201,7 @@ startAnnex o
 		jobscounter <- liftIO . mkJobsCounter =<< getConcurrency
 		debugenabled <- Annex.getRead Annex.debugenabled
 		debugselector <- Annex.getRead Annex.debugselector
-		opts <- liftIO $ mkPerRepoServerStateOpts
+		opts <- liftIO $ mkServerOpts
 			jobscounter noUpdateRepos
 			debugenabled debugselector o
 		servedrepo <- liftIO . singleServedRepo =<< Annex.gitRepo
@@ -254,7 +254,7 @@ startIO o
 			NoDebugSelector -> False
 			DebugSelector _ -> True
 		jobscounter <- mkJobsCounter (fromMaybe NonConcurrent (jobsOption o))
-		opts <- mkPerRepoServerStateOpts
+		opts <- mkServerOpts
 			jobscounter updaterepos
 			debugenabled debugselector o
 		repos <- listrepos
@@ -271,7 +271,9 @@ disableSlowlorisPrevention o
 	onemonth = 30 * 24 * 60 * 60
 
 runServer :: Options -> TMVar P2PHttpServerState -> IO ()
-runServer o mstv = go `finally` serverShutdownCleanup mstv
+runServer o mstv = do
+	serverStatusReporting mstv
+	go `finally` serverShutdownCleanup mstv
   where
 	go = do
 		logger <- mkServerLogger (toOsPath <$> serverlogOption o)
@@ -389,26 +391,26 @@ getAuthEnv = do
 			Nothing -> (auth, P2P.ServeReadWrite)
 			Just perms -> (auth, perms)
 
-mkPerRepoServerStateOpts
+mkServerOpts
 	:: JobsCounter
 	-> UpdateRepos
 	-> Bool
 	-> DebugSelector
 	-> Options
-	-> IO PerRepoServerStateOpts
-mkPerRepoServerStateOpts jobscounter updaterepos debugenabled debugselector o = do
+	-> IO ServerOpts
+mkServerOpts jobscounter updaterepos debugenabled debugselector o = do
 	authenv <- getAuthEnv
 	lockedfilesqsem <- mkLockedFilesQSem (lockedFilesOption o)
 	openlocks <- liftIO $ newTMVarIO mempty
 	proxypool <- mkProxyConnectionPool
 	checkSecure o
-	return $ PerRepoServerStateOpts
+	return $ ServerOpts
 		{ cpusOpt = cpusOption o
 		, debugenabledOpt = debugenabled
 		, debugselectorOpt = debugselector
 		, getservermodeOpt = mkGetServerMode authenv o
 		, maxactivereposOpt = max 1 $
-			fromMaybe (sizeJobsCounter jobscounter * 2) $
+			fromMaybe (jobsCounterSize jobscounter * 2) $
 				maxActiveReposOption o
 		, workerpoolsizeOpt =
 			mkWorkerPoolSize (workerPoolSizeOption o) (jobsOption o)

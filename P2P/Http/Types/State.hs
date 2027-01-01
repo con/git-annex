@@ -1,6 +1,6 @@
 {- P2P protocol over HTTP, server state
  -
- - Copyright 2024-2026 Joey Hess <id@joeyh.name>
+ - Copyright 2024-2027 Joey Hess <id@joeyh.name>
  -
  - Licensed under the GNU AGPL version 3 or higher.
  -}
@@ -14,17 +14,20 @@ import qualified Annex
 import P2P.Http.Types
 import P2P.Http.Types.ServedRepo
 import Types.WorkerPool
+import Types.Concurrency
 import P2P.IO
 import P2P.Proxy
 import qualified P2P.Protocol as P2P
 import qualified P2P.Proxy as Proxy
 import Utility.LRU
+import Utility.Debug
 import Database.RepoIndex
 
 import Servant (IsSecure)
 import qualified Data.Map.Strict as M
 import Control.Concurrent.Async
 import Control.Concurrent.STM
+import Control.Concurrent.QSem
 import Data.Unique
 
 data P2PHttpServerState = P2PHttpServerState
@@ -36,8 +39,9 @@ data P2PHttpServerState = P2PHttpServerState
 	, updateSem :: TMVar ()
 	, startPerRepoServerState :: ServedRepo -> IO (Maybe PerRepoServerState)
 	, repoIndexHandle :: Maybe RepoIndexHandle
+	, serverOpts :: ServerOpts
 	}
-	
+
 data PerRepoServerState = PerRepoServerState
 	{ acquireP2PConnection :: AcquireP2PConnection
 	, annexWorkerPool :: AnnexWorkerPool
@@ -49,6 +53,34 @@ data PerRepoServerState = PerRepoServerState
 	, handleRequestAnnex :: forall a. AnnexActionRunner -> Annex a -> IO (Either SomeException a)
 	, activityIndicator :: ActivityIndicator
 	}
+
+data ServerOpts = ServerOpts
+	{ cpusOpt :: Maybe Cpus
+	, debugenabledOpt :: Bool
+	, debugselectorOpt :: DebugSelector
+	, getservermodeOpt :: GetServerMode
+	, maxactivereposOpt :: Int
+	, workerpoolsizeOpt :: WorkerPoolSize
+	, proxyconnectionpoolsizeOpt :: ProxyConnectionPoolSize
+	, clusterconcurrencyOpt :: ClusterConcurrency
+	, lockedfilesqsemOpt :: LockedFilesQSem
+	, openlocksOpt :: TMVar (M.Map LockID Locker)
+	, proxypoolOpt :: TMVar ProxyConnectionPool
+	, jobscounterOpt :: JobsCounter
+	, updateReposOpt :: UpdateRepos
+	}
+
+data JobsCounter = JobsCounter
+	{ jobsCounterSem :: QSem
+	, jobsCounterSize :: Int
+	, jobsCounterRunning :: TMVar Int
+	-- ^ A counter that shadows the QSem. Only used for reporting
+	-- status; not updated atomically with the QSem.
+	}
+
+type ClusterConcurrency = Int
+
+newtype WorkerPoolSize = WorkerPoolSize Concurrency
 
 type AnnexWorker = (Annex.AnnexState, Annex.AnnexRead)
 
