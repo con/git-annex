@@ -1,0 +1,215 @@
+### Please describe the problem in your own words.
+
+The latest release of git-annex, 10.20261221, does not build from source on Windows via stack
+as one of its pinned dependencies `haskeline-0.8.5.0` doesn't build on this platform. Replacing
+the pin haskeline-0.8.5.0 with its previous version haskeline-0.8.4.1 in `stack.yaml` achieves
+a successful build.
+
+### What steps will reproduce the problem?
+
+The following commands have been issued by Just, my make replacement, or by hand, so they're
+a suggestion really for some posixish shell:
+
+[[!format sh """
+$ stack setup --verbose 2>&1 | tee stack.setup---verbose.LOG~101
+$ stack build --only-dependencies 2>&1 | tee stack.build---only-dependencies.LOG~102
+$ tail stack.build---only-dependencies.LOG~102
+
+Error: [S-7282]
+       Stack failed to execute the build plan.
+
+       While executing the build plan, Stack encountered the error:
+
+       [S-7011]
+       While building package haskeline-0.8.5.0 (scroll up to its section to see the error) using:
+       C:\hs-stack\setup-exe-cache\x86_64-windows\Cabal-simple_O_vy6YIf_3.14.2.0_ghc-9.12.5.exe --verbose=1 --builddir=C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\.stack-work\dist\ee2bd751 build --ghc-options ""
+       Process exited with code: ExitFailure 1
+$ grep '^haskeline' stack.build---only-dependencies.LOG~102
+haskeline                    > configure
+haskeline                    > Configuring haskeline-0.8.5.0...
+haskeline                    > build with ghc-9.12.5
+haskeline                    > Preprocessing library for haskeline-0.8.5.0...
+haskeline                    > Building library for haskeline-0.8.5.0...
+haskeline                    > [ 1 of 26] Compiling System.Console.Haskeline.Backend.Win32.Echo
+haskeline                    > [ 2 of 26] Compiling System.Console.Haskeline.Directory
+haskeline                    > [ 3 of 26] Compiling System.Console.Haskeline.Key
+haskeline                    > [ 4 of 26] Compiling System.Console.Haskeline.LineState
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\LineState.hs:270:78: warning: [GHC-63394] [-Wx-partial]
+haskeline                    >     In the use of `head'
+haskeline                    >     (imported from Prelude, but defined in GHC.Internal.List):
+haskeline                    >     "This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use "Data.List.NonEmpty"."
+haskeline                    >     |
+haskeline                    > 270 |     moveToStart (CMode xs c ys) = let zs = reverse xs ++ (c:ys) in CMode [] (head zs) (tail zs)
+haskeline                    >     |                                                                              ^^^^
+haskeline                    >
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\LineState.hs:270:88: warning: [GHC-63394] [-Wx-partial]
+haskeline                    >     In the use of `tail'
+haskeline                    >     (imported from Prelude, but defined in GHC.Internal.List):
+haskeline                    >     "This is a partial function, it throws an error on empty lists. Replace it with 'drop' 1, or use pattern matching or 'GHC.Internal.Data.List.uncons' instead. Consider refactoring to use "Data.List.NonEmpty"."
+haskeline                    >     |
+haskeline                    > 270 |     moveToStart (CMode xs c ys) = let zs = reverse xs ++ (c:ys) in CMode [] (head zs) (tail zs)
+haskeline                    >     |                                                                                        ^^^^
+haskeline                    >
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\LineState.hs:273:73: warning: [GHC-63394] [-Wx-partial]
+haskeline                    >     In the use of `tail'
+haskeline                    >     (imported from Prelude, but defined in GHC.Internal.List):
+haskeline                    >     "This is a partial function, it throws an error on empty lists. Replace it with 'drop' 1, or use pattern matching or 'GHC.Internal.Data.List.uncons' instead. Consider refactoring to use "Data.List.NonEmpty"."
+haskeline                    >     |
+haskeline                    > 273 |     moveToEnd (CMode xs c ys) = let zs = reverse ys ++ (c:xs) in CMode (tail zs) (head zs) []
+haskeline                    >     |                                                                         ^^^^
+haskeline                    >
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\LineState.hs:273:83: warning: [GHC-63394] [-Wx-partial]
+haskeline                    >     In the use of `head'
+haskeline                    >     (imported from Prelude, but defined in GHC.Internal.List):
+haskeline                    >     "This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use "Data.List.NonEmpty"."
+haskeline                    >     |
+haskeline                    > 273 |     moveToEnd (CMode xs c ys) = let zs = reverse ys ++ (c:xs) in CMode (tail zs) (head zs) []
+haskeline                    >     |                                                                                   ^^^^
+haskeline                    >
+haskeline                    > [ 5 of 26] Compiling System.Console.Haskeline.Command
+haskeline                    > [ 6 of 26] Compiling System.Console.Haskeline.Backend.WCWidth
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\Backend\WCWidth.hs:13:1: warning: [GHC-66111] [-Wunused-imports]
+haskeline                    >     The import of `Data.List' is redundant
+haskeline                    >       except perhaps to import instances from `Data.List'
+haskeline                    >     To import instances alone, use: import Data.List()
+haskeline                    >    |
+haskeline                    > 13 | import Data.List (foldl')
+haskeline                    >    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+haskeline                    >
+haskeline                    > [ 7 of 26] Compiling System.Console.Haskeline.Monads
+haskeline                    > [ 8 of 26] Compiling System.Console.Haskeline.Completion
+haskeline                    > [ 9 of 26] Compiling System.Console.Haskeline.Command.Undo
+haskeline                    > [10 of 26] Compiling System.Console.Haskeline.Command.KillRing
+haskeline                    > [11 of 26] Compiling System.Console.Haskeline.Prefs
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\Prefs.hs:15:1: warning: [GHC-66111] [-Wunused-imports]
+haskeline                    >     The import of `Data.List' is redundant
+haskeline                    >       except perhaps to import instances from `Data.List'
+haskeline                    >     To import instances alone, use: import Data.List()
+haskeline                    >    |
+haskeline                    > 15 | import Data.List(foldl')
+haskeline                    >    | ^^^^^^^^^^^^^^^^^^^^^^^^
+haskeline                    >
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\Prefs.hs:17:1: warning: [GHC-66111] [-Wunused-imports]
+haskeline                    >     The import of `Data.Word' is redundant
+haskeline                    >       except perhaps to import instances from `Data.Word'
+haskeline                    >     To import instances alone, use: import Data.Word()
+haskeline                    >    |
+haskeline                    > 17 | import Data.Word (Word)
+haskeline                    >    | ^^^^^^^^^^^^^^^^^^^^^^^
+haskeline                    >
+haskeline                    > [12 of 26] Compiling System.Console.Haskeline.Recover
+haskeline                    > [13 of 26] Compiling System.Console.Haskeline.History
+haskeline                    > [14 of 26] Compiling System.Console.Haskeline.Command.History
+haskeline                    > [15 of 26] Compiling System.Console.Haskeline.Term
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\System\Console\Haskeline\Term.hs:105:32: warning: [GHC-90584] [-Wderiving-typeable]
+haskeline                    >     * Deriving `Typeable' has no effect: all types now auto-derive Typeable
+haskeline                    >     * In the data declaration for `Interrupt'
+haskeline                    >     |
+haskeline                    > 105 |                 deriving (Show,Typeable,Eq)
+haskeline                    >     |                                ^^^^^^^^
+haskeline                    >
+haskeline                    > [16 of 26] Compiling System.Console.Haskeline.RunCommand
+haskeline                    > [17 of 26] Compiling System.Console.Haskeline.Command.Completion
+haskeline                    > [18 of 26] Compiling System.Console.Haskeline.Backend.Win32
+haskeline                    > [19 of 26] Compiling System.Console.Haskeline.Backend
+haskeline                    > [20 of 26] Compiling System.Console.Haskeline.InputT
+haskeline                    > [21 of 26] Compiling System.Console.Haskeline.ReaderT
+haskeline                    > [22 of 26] Compiling System.Console.Haskeline.Emacs
+haskeline                    > [23 of 26] Compiling System.Console.Haskeline.Vi
+haskeline                    > [24 of 26] Compiling System.Console.Haskeline
+haskeline                    > [25 of 26] Compiling System.Console.Haskeline.Internal
+haskeline                    > [26 of 26] Compiling System.Console.Haskeline.IO
+haskeline                    > Preprocessing executable 'haskeline-examples-Test' for haskeline-0.8.5.0...
+haskeline                    > Building executable 'haskeline-examples-Test' for haskeline-0.8.5.0...
+haskeline                    > [1 of 1] Compiling Main
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\examples\Test.hs:90:24: error: [GHC-88464]
+haskeline                    >     Variable not in scope:
+haskeline                    >       useTermHandles
+haskeline                    >         :: ghc-internal-9.1205.0:GHC.Internal.IO.Handle.Types.Handle
+haskeline                    >            -> ghc-internal-9.1205.0:GHC.Internal.IO.Handle.Types.Handle -> t
+haskeline                    >     Suggested fix:
+haskeline                    >       Perhaps use data constructor `UseTermHandles' (line 31)
+haskeline                    >    |
+haskeline                    > 90 |             Nothing -> useTermHandles input output
+haskeline                    >    |                        ^^^^^^^^^^^^^^
+haskeline                    >
+haskeline                    > C:\Users\jkniiv\AppData\Local\Temp\stack-12b90e1fc31ce509\haskeline-0.8.5.0\examples\Test.hs:91:24: error: [GHC-88464]
+haskeline                    >     Variable not in scope:
+haskeline                    >       useTermHandlesWith
+haskeline                    >         :: String
+haskeline                    >            -> ghc-internal-9.1205.0:GHC.Internal.IO.Handle.Types.Handle
+haskeline                    >            -> ghc-internal-9.1205.0:GHC.Internal.IO.Handle.Types.Handle
+haskeline                    >            -> t
+haskeline                    >     Suggested fix:
+haskeline                    >       Perhaps use one of these:
+haskeline                    >         data constructor `UseTermHandlesWith' (line 32),
+haskeline                    >         data constructor `UseTermHandles' (line 31)
+haskeline                    >    |
+haskeline                    > 91 |             Just t  -> useTermHandlesWith t input output
+haskeline                    >    |                        ^^^^^^^^^^^^^^^^^^
+haskeline                    >
+"""]]
+
+### What version of git-annex are you using? On what operating system?
+
+This is the release tagged `10.20261221` on git-annex' git repo. But most likely the problem occurs
+with the master branch, too.
+
+Windows 10 version 22H2 (build 19045.7943), 64 bit.
+
+### Please provide any additional information below.
+
+Current contents of `stack.yaml` that achieves a successful build:
+
+[[!format sh """
+flags:
+  git-annex:
+    NoLLMDependencies: false
+    production: true
+    assistant: true
+    torrentparser: true
+    magicmime: false
+    dbus: false
+    debuglocks: false
+    benchmark: true
+    ospath: true
+    blake3: true
+    xxh3: true
+    oldcrypton: false
+  file-io:
+    os-string: true
+  process:
+    os-string: true
+  xxhash-ffi:
+    pkg-config: false
+packages:
+- '.'
+resolver: lts-25.0
+extra-deps:
+- aws-0.25.3
+- file-io-0.2.0
+- blake3-0.3
+- libmagic-1.3.2
+- ram-0.22.0
+- botan-low-0.2.0.1
+- botan-bindings-0.3.0.0
+- Cabal-3.14.2.0
+- Cabal-syntax-3.14.2.0
+- crypton-2.3.4
+- directory-1.3.11.1
+- haskeline-0.8.4.1
+- process-1.6.30.0
+- git: https://github.com/yesodweb/yesod
+  commit: f3ae10c6da3fe40653640b161b654717fb17ad62
+  subdirs:
+  - yesod-static
+"""]]
+
+### Have you had any luck using git-annex before? (Sometimes we get tired of reading bug reports all day and a lil' positive end note does wonders)
+
+Sure, Git Annex is great as always. I use it a few times a week with my multigigabyte
+backups, where it gives structure to my image-based backup routines, so you could
+say I'm a believer. :)
+
+[[!meta author=jkniiv]]
+[[!meta title="stack can't build haskeline-0.8.5.0 on Windows thus no git-annex from source"]]
