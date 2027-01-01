@@ -37,6 +37,8 @@ Here is a plan:
   So it would be possible to depend on aws w/o getting http-client-tls as a
   dependency, except it has a gratuitous dependency on it in the 
   Library stanza of the cabal file. Easily fixed.
+  Except, the depdency is not entirely gratuitous, 2 functions use
+  getGlobalManager which comes from http-client-tls.
 * Avoid DAV depending on http-client-tls, by passing a Manager to
   mkDAVContext. (The context can be updated after the fact to use a
   http-client-tls manager, but it still uses http-client-tls first to make
