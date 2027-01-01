@@ -1,6 +1,9 @@
 git-annex (10.20261222) UNRELEASED; urgency=medium
 
   * NoLLMDependencies: Update for unordered-containers and http2.
+  * p2phttp: Added --slowloris-protection and --no-slowloris-protection
+    options. (It appears that previous problems caused by slowloris
+    protection have been fixed but this has not been fully verified yet.)
 
  -- Joey Hess <id@joeyh.name>  Tue, 22 Dec 2026 11:18:56 -0400
 

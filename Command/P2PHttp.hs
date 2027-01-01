@@ -1,6 +1,6 @@
 {- git-annex command
  -
- - Copyright 2024-2026 Joey Hess <id@joeyh.name>
+ - Copyright 2024-2027 Joey Hess <id@joeyh.name>
  -
  - Licensed under the GNU AGPL version 3 or higher.
  -}
@@ -29,6 +29,7 @@ import Annex.Concurrent
 import Types.Concurrency
 import qualified Annex
 import Utility.FileMode
+import Utility.OptParse
 
 import Servant
 import qualified Network.Wai.Handler.Warp as Warp
@@ -73,6 +74,7 @@ data Options = Options
 	, listIndexOption :: Bool
 	, serverlogOption :: Maybe FilePath
 	, insecureOption :: Bool
+	, slowlorisProtectionOption :: Bool
 	}
 
 optParser :: CmdParamsDesc -> Parser Options
@@ -175,6 +177,11 @@ optParser _ = Options
 		( long "insecure"
 		<> help "allow insecure configuration"
 		)
+	<*> invertableSwitch' "slowloris-protection" False 
+		( help "enable slowloris attack protection"
+		)
+		( help "disable slowloris attack protection"
+		)
 
 startAnnex :: Options -> Annex ()
 startAnnex o
@@ -253,19 +260,10 @@ startIO o
 		repos <- listrepos
 		mkP2PHttpServerState opts dbh repos
 
--- Disable Warp's slowloris attack prevention. Since the web server
--- only allows serving -J jobs at a time, and blocks when an additional 
--- request is received, that can result in there being no network traffic
--- for a period of time, which triggers the slowloris attack prevention.
---
--- The implementation of the P2P http server is not exception safe enough
--- to deal with Response handlers being killed at any point by warp.
---
--- It would be better to use pauseTimeout, so that slowloris attacks in 
--- making the request are prevented. But, it does not work! See
--- https://github.com/yesodweb/wai/issues/1058
-disableSlowlorisPrevention :: Warp.Settings -> Warp.Settings
-disableSlowlorisPrevention = Warp.setTimeout onemonth
+disableSlowlorisPrevention :: Options -> Warp.Settings -> Warp.Settings
+disableSlowlorisPrevention o
+	| not (slowlorisProtectionOption o) = Warp.setTimeout onemonth
+	| otherwise = id
   where
 	-- Using maxBound on 32 bit arm seems to cause an immediate
 	-- timeout, maybe warp multiplies and it overflows the Int.
@@ -280,7 +278,7 @@ runServer o mstv = go `finally` serverShutdownCleanup mstv
 		let settings = Warp.setPort port $
 			Warp.setHost host $
 			Warp.setLogger logger $
-			disableSlowlorisPrevention $
+			disableSlowlorisPrevention o $
 			Warp.defaultSettings
 		case (certFileOption o, privateKeyFileOption o) of
 			(Nothing, Nothing) -> case socketOption o of

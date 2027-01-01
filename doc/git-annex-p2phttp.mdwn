@@ -76,6 +76,20 @@ convenient way to download the content of any key, by using the path
 
   Write a HTTP server log to the file, in NCSA common log format.
 
+* `--slowloris-protection` / `--no-slowloris-protection`
+
+  Enable/disable slowloris attack protection. It is currently disabled
+  by default (since it has caused problems in the past) but this may
+  change in the future.
+
+  With the slowloris protection enabled, a `git-annex get` or other
+  transfer that is suspended and later resumed will fail at resume
+  time, since the protection will have triggered and caused the http
+  server to close the connection. With slowloris protection disabled,
+  a suspended `git-annex get` or other transfer will continue when resumed,
+  but too many such suspended transfers can exceed the `--jobs` or other
+  limits, and cause other requests to block.
+
 * Also the [[git-annex-common-options]](1) can be used.
 
 # OPTIONS (for authentication)
